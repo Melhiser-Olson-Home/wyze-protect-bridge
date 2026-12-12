@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to **Wyze Protect Bridge** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-12
+
+### Added
+- **Unified Docker Compose stack** combining the pure-Go Wyze Bridge (`IDisposable/docker-wyze-bridge:edge` + `go2rtc`) with our custom **UniFi Protect / Keystone ONVIF + PTZ Bridge** (`onvif-bridge/`).
+- **Zero-dependency Python 3.13 ONVIF Bridge (`onvif-bridge/server.py`)**:
+  - Dedicated ONVIF HTTP endpoint per camera with unique MAC address, serial number, and hardware ID so UniFi Protect adopts multiple cameras cleanly.
+  - Built-in **ONVIF WS-Discovery** (`239.255.255.250:3702`) for zero-config auto-discovery in UniFi Protect.
+  - Automatic camera discovery from `wyze-bridge`'s `/api/cameras` with optional `ONVIF_INCLUDE_CAMERAS` allowlist or explicit `cameras.json` / `ONVIF_CAMERAS` config.
+  - Clean H.264 RTSP URI (`?video=h264`) and fast `/snapshot` JPEG proxy to prevent UniFi Protect live-player stalls on `PCMU/8000` audio.
+  - **ONVIF PTZ Service** (`GetNodes`, `GetConfigurations`, `GetStatus`, `ContinuousMove`, `RelativeMove`, `GotoHomePosition`, `Stop`, `GetPresets`) wired to Wyze Cloud API for Pan cameras (`HL_PAN2`, `HL_PAN3`, `HL_PAN4`, `HL_PANP`, etc.).
+  - Automatic **go2rtc RTSP port guard** to keep RTSP on `:8555` across restarts when co-located with Home Assistant's built-in `go2rtc` on `:8554`.
+  - Optional HTTP Basic + WS-Security `UsernameToken` auth using constant-time `hmac.compare_digest`.
+- **Remote network camera support** via `MODEL_OVERRIDES` + AWS KVS TURN relays (V4, V3, Pan V3 across remote subnets/VLANs without requiring a VPN).
+- **Documentation & CI/CD**:
+  - Full `README.md`, `CHANGELOG.md`, and [UniFi Protect & Keystone guide](docs/unifi-protect-keystone.md).
+  - Unit test suite (`tests/test_onvif_bridge.py`) and GitHub Actions multi-arch (`linux/amd64`, `linux/arm64`) GHCR publishing workflow.
+
+### Removed
+- All legacy Python `wyzecam` / closed-source TUTK SDK 4.2.1 (`libIOTCAPIs_ALL.so`) and MediaMTX code that no longer functions with 2025/2026 Wyze camera firmwares.

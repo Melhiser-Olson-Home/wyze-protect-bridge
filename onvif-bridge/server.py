@@ -1,0 +1,622 @@
+"""Wyze Protect Bridge — ONVIF + PTZ + WS-Discovery server for UniFi Protect & Keystone."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import hmac
+import http.server
+import json
+import os
+import socket
+import socketserver
+import struct
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from typing import Any
+
+HOST_IP = os.getenv("HOST_IP", "127.0.0.1")
+RTSP_PORT = int(os.getenv("RTSP_PORT", "8555"))
+GO2RTC_URL = os.getenv("GO2RTC_URL", "http://127.0.0.1:1984").rstrip("/")
+WYZE_BRIDGE_URL = os.getenv("WYZE_BRIDGE_URL", "http://127.0.0.1:5000").rstrip("/")
+GO2RTC_YAML = os.getenv("GO2RTC_YAML", "/wyze-config/go2rtc.yaml")
+STATE_JSON = os.getenv("STATE_JSON", "/wyze-config/wyze-bridge.state.json")
+ONVIF_USER = os.getenv("ONVIF_USER", "wyze")
+ONVIF_PASS = os.getenv("ONVIF_PASS", "wyze1234")
+ONVIF_AUTH_REQUIRED = os.getenv("ONVIF_AUTH_REQUIRED", "false").lower() == "true"
+ONVIF_BASE_PORT = int(os.getenv("ONVIF_BASE_PORT", "8001"))
+WS_DISCOVERY_ENABLED = os.getenv("WS_DISCOVERY", "true").lower() != "false"
+CAMERA_ALLOWLIST = {
+    c.strip().lower()
+    for c in os.getenv("ONVIF_INCLUDE_CAMERAS", "").split(",")
+    if c.strip()
+}
+
+PTZ_MODELS = {"WYZECP1_JEF", "HL_PAN2", "HL_PAN3", "HL_PAN4", "HL_PANP", "ME_WCO3"}
+MODEL_RESOLUTIONS = {
+    "HL_CAM4": (2560, 1440),
+    "HL_PAN3": (1920, 1440),
+    "HL_CAM3P": (2560, 1440),
+    "HL_DB2": (2048, 1536),
+}
+
+WSSE_NS = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
+WSU_NS = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
+SOAP_NS = "http://www.w3.org/2003/05/soap-envelope"
+TT_NS = "http://www.onvif.org/ver10/schema"
+
+
+def format_mac(mac: str) -> str:
+    clean = mac.replace(":", "").replace("-", "").upper()
+    if len(clean) == 12:
+        return ":".join(clean[i : i + 2] for i in range(0, 12, 2))
+    return mac
+
+
+def verify_wsse_or_basic(
+    headers: Any, root: ET.Element | None, expected_user: str, expected_pass: str
+) -> bool:
+    """Verify either HTTP Basic Auth or ONVIF WS-Security UsernameToken."""
+    if not ONVIF_AUTH_REQUIRED:
+        return True
+
+    auth_hdr = headers.get("Authorization", "") if headers else ""
+    if auth_hdr.startswith("Basic "):
+        try:
+            decoded = base64.b64decode(auth_hdr[6:].strip()).decode("utf-8")
+            user, _, pwd = decoded.partition(":")
+            if hmac.compare_digest(user, expected_user) and hmac.compare_digest(
+                pwd, expected_pass
+            ):
+                return True
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            pass
+
+    if root is not None:
+        token = root.find(f".//{{{WSSE_NS}}}UsernameToken")
+        if token is not None:
+            user = token.findtext(f"{{{WSSE_NS}}}Username") or ""
+            pwd = token.findtext(f"{{{WSSE_NS}}}Password") or ""
+            nonce = token.findtext(f"{{{WSSE_NS}}}Nonce") or ""
+            created = token.findtext(f"{{{WSU_NS}}}Created") or ""
+            if hmac.compare_digest(user, expected_user):
+                if nonce and created:
+                    try:
+                        raw_nonce = base64.b64decode(nonce, validate=True)
+                        digest = base64.b64encode(
+                            hashlib.sha1(
+                                raw_nonce
+                                + created.encode("utf-8")
+                                + expected_pass.encode("utf-8")
+                            ).digest()
+                        ).decode("utf-8")
+                        if hmac.compare_digest(digest, pwd):
+                            return True
+                    except (binascii.Error, ValueError):
+                        pass
+                elif hmac.compare_digest(pwd, expected_pass):
+                    return True
+    return False
+
+
+def load_cameras_from_config() -> list[dict[str, Any]]:
+    """Load camera list from ONVIF_CAMERAS env, cameras.json, or auto-discover from wyze-bridge."""
+    raw_env = os.getenv("ONVIF_CAMERAS", "").strip()
+    if raw_env:
+        return json.loads(raw_env)
+
+    cfg_file = os.getenv("ONVIF_CAMERAS_FILE", "/config/cameras.json")
+    if os.path.isfile(cfg_file):
+        with open(cfg_file, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    # Auto-discover from wyze-bridge /api/cameras
+    for attempt in range(1, 13):
+        try:
+            with urllib.request.urlopen(f"{WYZE_BRIDGE_URL}/api/cameras", timeout=5) as r:
+                raw_cams = json.loads(r.read().decode("utf-8"))
+            cams: list[dict[str, Any]] = []
+            port = ONVIF_BASE_PORT
+            for c in sorted(raw_cams, key=lambda x: x.get("name", "")):
+                name = c.get("name", "")
+                if not name:
+                    continue
+                if CAMERA_ALLOWLIST and name.lower() not in CAMERA_ALLOWLIST:
+                    continue
+                model = c.get("model", "WYZE")
+                w, h = MODEL_RESOLUTIONS.get(model, (1920, 1080))
+                cams.append(
+                    {
+                        "name": name,
+                        "nickname": c.get("nickname") or name,
+                        "mac": c.get("mac") or f"00000000{port:04X}",
+                        "model": model,
+                        "fw": c.get("fw_version") or "1.0.0",
+                        "port": port,
+                        "width": w,
+                        "height": h,
+                        "ptz": model in PTZ_MODELS,
+                    }
+                )
+                port += 1
+            if cams:
+                return cams
+        except Exception as ex:
+            print(
+                f"[discover] Waiting for wyze-bridge at {WYZE_BRIDGE_URL} ({attempt}/12): {ex}",
+                flush=True,
+            )
+            time.sleep(3)
+    return []
+
+
+def ensure_go2rtc_rtsp_port() -> None:
+    """Keep wyze-bridge go2rtc listening on RTSP_PORT (avoids :8554 conflicts with HA)."""
+    if RTSP_PORT == 8554:
+        return
+    while True:
+        try:
+            with socket.create_connection(("127.0.0.1", RTSP_PORT), timeout=2):
+                pass
+        except OSError:
+            try:
+                if os.path.isfile(GO2RTC_YAML):
+                    with open(GO2RTC_YAML, "r", encoding="utf-8") as f:
+                        txt = f.read()
+                    if "listen: :8554" in txt:
+                        with open(GO2RTC_YAML, "w", encoding="utf-8") as f:
+                            f.write(txt.replace("listen: :8554", f"listen: :{RTSP_PORT}"))
+                        req = urllib.request.Request(
+                            f"{GO2RTC_URL}/api/restart", method="POST"
+                        )
+                        urllib.request.urlopen(req, timeout=5).read()
+                        print(
+                            f"[rtsp-guard] Patched go2rtc RTSP to :{RTSP_PORT} and restarted",
+                            flush=True,
+                        )
+            except Exception as ex:
+                print(f"[rtsp-guard] {ex}", flush=True)
+        time.sleep(15)
+
+
+def send_wyze_ptz(
+    mac: str, model: str, pan: float, tilt: float, home: bool = False
+) -> dict[str, Any]:
+    """Forward ONVIF PTZ commands to Wyze Cloud API using active state.json credentials."""
+    try:
+        with open(STATE_JSON, "r", encoding="utf-8") as f:
+            state = json.load(f)
+        auth = state.get("auth") or {}
+        token = auth.get("access_token")
+        phone_id = auth.get("phone_id") or "wyze-protect-bridge"
+        if not token:
+            return {"ok": False, "error": "no access_token in state.json"}
+
+        action_key = "reset_rotation" if home else "ptz_move"
+        params = {} if home else {"pan": round(pan, 2), "tilt": round(tilt, 2)}
+        payload = {
+            "phone_id": phone_id,
+            "app_name": "com.hualai",
+            "app_version": "3.26.0.19",
+            "app_ver": "com.hualai___3.26.0.19",
+            "sc": "a626948714654991afd3c0dbd7cdb901",
+            "sv": "c86fa16fc99d4d6580f82ef3b942e586",
+            "ts": int(time.time() * 1000),
+            "access_token": token,
+            "provider_key": model,
+            "instance_id": mac,
+            "action_key": action_key,
+            "action_params": params,
+            "custom_string": "",
+        }
+        req = urllib.request.Request(
+            "https://api.wyzecam.com/app/v2/auto/run_action",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "wyze_ios_3.26.0.19",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+            print(
+                f"[ptz] {mac} {action_key} {params} -> {resp.status} {body[:160]}",
+                flush=True,
+            )
+            return {"ok": resp.status == 200, "response": body}
+    except Exception as ex:
+        print(f"[ptz] error for {mac}: {ex}", flush=True)
+        return {"ok": False, "error": str(ex)}
+
+
+def soap_wrap(body_xml: str) -> bytes:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+        'xmlns:tds="http://www.onvif.org/ver10/device/wsdl" '
+        'xmlns:trt="http://www.onvif.org/ver10/media/wsdl" '
+        'xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" '
+        'xmlns:tt="http://www.onvif.org/ver10/schema">'
+        f"<s:Body>{body_xml}</s:Body></s:Envelope>"
+    ).encode("utf-8")
+
+
+def build_soap_response(
+    cam: dict[str, Any], action: str, root: ET.Element | None = None
+) -> str:
+    """Build ONVIF SOAP body XML for a given camera and action."""
+    name = cam["name"]
+    nickname = cam["nickname"]
+    mac = cam["mac"]
+    mac_fmt = format_mac(mac)
+    model = cam["model"]
+    fw = cam.get("fw", "1.0.0")
+    port = int(cam["port"])
+    w = int(cam.get("width", 1920))
+    h = int(cam.get("height", 1080))
+    ptz = bool(cam.get("ptz", False))
+    base_url = f"http://{HOST_IP}:{port}"
+    rtsp_url = f"rtsp://{HOST_IP}:{RTSP_PORT}/{name}?video=h264"
+    snap_url = f"{base_url}/snapshot"
+    now = datetime.now(timezone.utc)
+
+    ptz_cap = (
+        f"<tt:PTZ><tt:XAddr>{base_url}/onvif/ptz_service</tt:XAddr></tt:PTZ>"
+        if ptz
+        else ""
+    )
+    ptz_svc = (
+        f"<tds:Service><tds:Namespace>http://www.onvif.org/ver20/ptz/wsdl</tds:Namespace>"
+        f"<tds:XAddr>{base_url}/onvif/ptz_service</tds:XAddr>"
+        f"<tds:Version><tt:Major>2</tt:Major><tt:Minor>4</tt:Minor></tds:Version></tds:Service>"
+        if ptz
+        else ""
+    )
+    ptz_cfg = (
+        f'<tt:PTZConfiguration token="PTZConfig_{name}">'
+        f"<tt:Name>PTZConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+        f"<tt:NodeToken>PTZNode_{name}</tt:NodeToken>"
+        "<tt:DefaultContinuousPanTiltVelocitySpace>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</tt:DefaultContinuousPanTiltVelocitySpace>"
+        '<tt:DefaultPTZSpeed><tt:PanTilt x="0.5" y="0.5" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/GenericSpeedSpace"/></tt:DefaultPTZSpeed>'
+        "<tt:DefaultPTZTimeout>PT5S</tt:DefaultPTZTimeout>"
+        "</tt:PTZConfiguration>"
+        if ptz
+        else ""
+    )
+    profile_xml = (
+        f"<tt:Name>{nickname}</tt:Name>"
+        f'<tt:VideoSourceConfiguration token="VSC_{name}">'
+        f"<tt:Name>VideoSourceConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+        f"<tt:SourceToken>VS_{name}</tt:SourceToken>"
+        f'<tt:Bounds x="0" y="0" width="{w}" height="{h}"/>'
+        "</tt:VideoSourceConfiguration>"
+        f'<tt:VideoEncoderConfiguration token="VEC_{name}">'
+        "<tt:Name>H264</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>H264</tt:Encoding>"
+        f"<tt:Resolution><tt:Width>{w}</tt:Width><tt:Height>{h}</tt:Height></tt:Resolution>"
+        "<tt:Quality>5</tt:Quality>"
+        "<tt:RateControl><tt:FrameRateLimit>20</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>2048</tt:BitrateLimit></tt:RateControl>"
+        "<tt:H264><tt:GovLength>30</tt:GovLength><tt:H264Profile>Main</tt:H264Profile></tt:H264>"
+        "<tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port><tt:TTL>1</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast>"
+        "<tt:SessionTimeout>PT60S</tt:SessionTimeout>"
+        "</tt:VideoEncoderConfiguration>"
+        f"{ptz_cfg}"
+    )
+
+    if action == "GetSystemDateAndTime":
+        return (
+            "<tds:GetSystemDateAndTimeResponse><tds:SystemDateAndTime>"
+            "<tt:DateTimeType>NTP</tt:DateTimeType><tt:DaylightSavings>false</tt:DaylightSavings>"
+            "<tt:TimeZone><tt:TZ>UTC0</tt:TZ></tt:TimeZone>"
+            f"<tt:UTCDateTime><tt:Time><tt:Hour>{now.hour}</tt:Hour><tt:Minute>{now.minute}</tt:Minute><tt:Second>{now.second}</tt:Second></tt:Time>"
+            f"<tt:Date><tt:Year>{now.year}</tt:Year><tt:Month>{now.month}</tt:Month><tt:Day>{now.day}</tt:Day></tt:Date></tt:UTCDateTime>"
+            "</tds:SystemDateAndTime></tds:GetSystemDateAndTimeResponse>"
+        )
+    if action == "GetDeviceInformation":
+        return (
+            "<tds:GetDeviceInformationResponse>"
+            "<tds:Manufacturer>Wyze</tds:Manufacturer>"
+            f"<tds:Model>{model} ({nickname})</tds:Model>"
+            f"<tds:FirmwareVersion>{fw}</tds:FirmwareVersion>"
+            f"<tds:SerialNumber>{mac}</tds:SerialNumber>"
+            f"<tds:HardwareId>{mac}</tds:HardwareId>"
+            "</tds:GetDeviceInformationResponse>"
+        )
+    if action == "GetCapabilities":
+        return (
+            "<tds:GetCapabilitiesResponse><tds:Capabilities>"
+            f"<tt:Device><tt:XAddr>{base_url}/onvif/device_service</tt:XAddr>"
+            "<tt:System><tt:DiscoveryResolve>false</tt:DiscoveryResolve><tt:DiscoveryBye>false</tt:DiscoveryBye>"
+            "<tt:RemoteDiscovery>false</tt:RemoteDiscovery><tt:SystemBackup>false</tt:SystemBackup>"
+            "<tt:SystemLogging>false</tt:SystemLogging><tt:FirmwareUpgrade>false</tt:FirmwareUpgrade>"
+            "<tt:SupportedVersions><tt:Major>2</tt:Major><tt:Minor>4</tt:Minor></tt:SupportedVersions></tt:System></tt:Device>"
+            f"<tt:Media><tt:XAddr>{base_url}/onvif/media_service</tt:XAddr>"
+            "<tt:StreamingCapabilities><tt:RTPMulticast>false</tt:RTPMulticast><tt:RTP_TCP>true</tt:RTP_TCP>"
+            "<tt:RTP_RTSP_TCP>true</tt:RTP_RTSP_TCP></tt:StreamingCapabilities></tt:Media>"
+            f"{ptz_cap}</tds:Capabilities></tds:GetCapabilitiesResponse>"
+        )
+    if action == "GetServices":
+        return (
+            "<tds:GetServicesResponse>"
+            f"<tds:Service><tds:Namespace>http://www.onvif.org/ver10/device/wsdl</tds:Namespace><tds:XAddr>{base_url}/onvif/device_service</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>4</tt:Minor></tds:Version></tds:Service>"
+            f"<tds:Service><tds:Namespace>http://www.onvif.org/ver10/media/wsdl</tds:Namespace><tds:XAddr>{base_url}/onvif/media_service</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>4</tt:Minor></tds:Version></tds:Service>"
+            f"{ptz_svc}</tds:GetServicesResponse>"
+        )
+    if action == "GetNetworkInterfaces":
+        return (
+            '<tds:GetNetworkInterfacesResponse><tds:NetworkInterfaces token="eth0">'
+            f"<tt:Enabled>true</tt:Enabled><tt:Info><tt:Name>eth0</tt:Name><tt:HwAddress>{mac_fmt}</tt:HwAddress><tt:MTU>1500</tt:MTU></tt:Info>"
+            f"<tt:IPv4><tt:Enabled>true</tt:Enabled><tt:Config><tt:Manual><tt:Address>{HOST_IP}</tt:Address><tt:PrefixLength>24</tt:PrefixLength></tt:Manual><tt:DHCP>false</tt:DHCP></tt:Config></tt:IPv4>"
+            "</tds:NetworkInterfaces></tds:GetNetworkInterfacesResponse>"
+        )
+    if action == "GetScopes":
+        safe_nick = nickname.replace(" ", "%20")
+        return (
+            "<tds:GetScopesResponse>"
+            f"<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/name/{safe_nick}</tt:ScopeItem></tds:Scopes>"
+            f"<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/hardware/{model}</tt:ScopeItem></tds:Scopes>"
+            "<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>onvif://www.onvif.org/Profile/Streaming</tt:ScopeItem></tds:Scopes>"
+            "</tds:GetScopesResponse>"
+        )
+    if action == "GetProfiles":
+        return f'<trt:GetProfilesResponse><trt:Profiles token="Profile_{name}" fixed="true">{profile_xml}</trt:Profiles></trt:GetProfilesResponse>'
+    if action == "GetProfile":
+        return f'<trt:GetProfileResponse><trt:Profile token="Profile_{name}" fixed="true">{profile_xml}</trt:Profile></trt:GetProfileResponse>'
+    if action == "GetStreamUri":
+        return (
+            "<trt:GetStreamUriResponse><trt:MediaUri>"
+            f"<tt:Uri>{rtsp_url}</tt:Uri><tt:InvalidAfterConnect>false</tt:InvalidAfterConnect>"
+            "<tt:InvalidAfterReboot>false</tt:InvalidAfterReboot><tt:Timeout>PT60S</tt:Timeout>"
+            "</trt:MediaUri></trt:GetStreamUriResponse>"
+        )
+    if action == "GetSnapshotUri":
+        return (
+            "<trt:GetSnapshotUriResponse><trt:MediaUri>"
+            f"<tt:Uri>{snap_url}</tt:Uri><tt:InvalidAfterConnect>false</tt:InvalidAfterConnect>"
+            "<tt:InvalidAfterReboot>false</tt:InvalidAfterReboot><tt:Timeout>PT60S</tt:Timeout>"
+            "</trt:MediaUri></trt:GetSnapshotUriResponse>"
+        )
+    if action == "GetVideoSources":
+        return (
+            f'<trt:GetVideoSourcesResponse><trt:VideoSources token="VS_{name}">'
+            f"<tt:Framerate>20</tt:Framerate><tt:Resolution><tt:Width>{w}</tt:Width><tt:Height>{h}</tt:Height></tt:Resolution>"
+            "</trt:VideoSources></trt:GetVideoSourcesResponse>"
+        )
+    if action in ("GetVideoEncoderConfiguration", "GetVideoEncoderConfigurations"):
+        tag = "VideoEncoderConfiguration" if action.endswith("Configuration") else "Configurations"
+        return (
+            f'<trt:{action}Response><trt:{tag} token="VEC_{name}">'
+            "<tt:Name>H264</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>H264</tt:Encoding>"
+            f"<tt:Resolution><tt:Width>{w}</tt:Width><tt:Height>{h}</tt:Height></tt:Resolution>"
+            "<tt:Quality>5</tt:Quality><tt:RateControl><tt:FrameRateLimit>20</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>2048</tt:BitrateLimit></tt:RateControl>"
+            "<tt:H264><tt:GovLength>30</tt:GovLength><tt:H264Profile>Main</tt:H264Profile></tt:H264>"
+            "<tt:SessionTimeout>PT60S</tt:SessionTimeout>"
+            f"</trt:{tag}></trt:{action}Response>"
+        )
+    if action == "GetVideoEncoderConfigurationOptions":
+        return (
+            "<trt:GetVideoEncoderConfigurationOptionsResponse><trt:Options>"
+            "<tt:QualityRange><tt:Min>1</tt:Min><tt:Max>10</tt:Max></tt:QualityRange>"
+            f"<tt:H264><tt:ResolutionsAvailable><tt:Width>{w}</tt:Width><tt:Height>{h}</tt:Height></tt:ResolutionsAvailable>"
+            "<tt:GovLengthRange><tt:Min>1</tt:Min><tt:Max>60</tt:Max></tt:GovLengthRange>"
+            "<tt:FrameRateRange><tt:Min>1</tt:Min><tt:Max>30</tt:Max></tt:FrameRateRange>"
+            "<tt:EncodingIntervalRange><tt:Min>1</tt:Min><tt:Max>1</tt:Max></tt:EncodingIntervalRange>"
+            "<tt:H264ProfilesSupported>Main</tt:H264ProfilesSupported></tt:H264>"
+            "</trt:Options></trt:GetVideoEncoderConfigurationOptionsResponse>"
+        )
+    if action in ("GetNodes", "GetNode") and ptz:
+        return (
+            f'<tptz:{action}Response><tptz:PTZNode token="PTZNode_{name}">'
+            "<tt:Name>PTZNode</tt:Name><tt:SupportedPTZSpaces>"
+            "<tt:ContinuousPanTiltVelocitySpace><tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</tt:URI>"
+            "<tt:XRange><tt:Min>-1.0</tt:Min><tt:Max>1.0</tt:Max></tt:XRange>"
+            "<tt:YRange><tt:Min>-1.0</tt:Min><tt:Max>1.0</tt:Max></tt:YRange></tt:ContinuousPanTiltVelocitySpace>"
+            "</tt:SupportedPTZSpaces><tt:MaximumNumberOfPresets>4</tt:MaximumNumberOfPresets>"
+            f"<tt:HomeSupported>true</tt:HomeSupported></tptz:PTZNode></tptz:{action}Response>"
+        )
+    if action in ("GetConfigurations", "GetConfiguration") and ptz:
+        return f"<tptz:{action}Response>{ptz_cfg}</tptz:{action}Response>"
+    if action == "GetStatus" and ptz:
+        return (
+            "<tptz:GetStatusResponse><tptz:PTZStatus>"
+            '<tt:Position><tt:PanTilt x="0.0" y="0.0"/></tt:Position>'
+            "<tt:MoveStatus><tt:PanTilt>IDLE</tt:PanTilt></tt:MoveStatus>"
+            f"<tt:UtcTime>{now.strftime('%Y-%m-%dT%H:%M:%SZ')}</tt:UtcTime>"
+            "</tptz:PTZStatus></tptz:GetStatusResponse>"
+        )
+    if action in ("ContinuousMove", "RelativeMove") and ptz:
+        pan, tilt = 0.0, 0.0
+        if root is not None:
+            pt = root.find(f".//{{{TT_NS}}}PanTilt")
+            if pt is not None:
+                pan = float(pt.attrib.get("x", "0"))
+                tilt = float(pt.attrib.get("y", "0"))
+        threading.Thread(
+            target=send_wyze_ptz, args=(mac, model, pan, tilt, False), daemon=True
+        ).start()
+        return f"<tptz:{action}Response/>"
+    if action == "GotoHomePosition" and ptz:
+        threading.Thread(
+            target=send_wyze_ptz, args=(mac, model, 0.0, 0.0, True), daemon=True
+        ).start()
+        return "<tptz:GotoHomePositionResponse/>"
+    if action == "Stop" and ptz:
+        return "<tptz:StopResponse/>"
+    if action == "GetPresets" and ptz:
+        return "<tptz:GetPresetsResponse/>"
+
+    return f"<tds:{action or 'Unknown'}Response/>"
+
+
+def make_handler(cam: dict[str, Any]):
+    name = cam["name"]
+    nickname = cam["nickname"]
+    mac_fmt = format_mac(cam["mac"])
+    port = int(cam["port"])
+    ptz = bool(cam.get("ptz", False))
+    rtsp_url = f"rtsp://{HOST_IP}:{RTSP_PORT}/{name}?video=h264"
+
+    class OnvifHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            print(f"[{name}:{port}] {self.address_string()} {fmt % args}", flush=True)
+
+        def do_GET(self) -> None:
+            if self.path.startswith("/snapshot"):
+                try:
+                    with urllib.request.urlopen(
+                        f"{GO2RTC_URL}/api/frame.jpeg?src={name}", timeout=15
+                    ) as r:
+                        data = r.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except Exception as ex:
+                    self.send_error(503, str(ex))
+                return
+
+            payload = json.dumps(
+                {
+                    "status": "ok",
+                    "camera": name,
+                    "nickname": nickname,
+                    "mac": mac_fmt,
+                    "rtsp": rtsp_url,
+                    "ptz": ptz,
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length else b""
+            action = ""
+            root = None
+            try:
+                root = ET.fromstring(raw)
+                body = root.find(f".//{{{SOAP_NS}}}Body")
+                if body is not None and len(body) > 0:
+                    action = body[0].tag.rsplit("}", 1)[-1]
+            except ET.ParseError:
+                pass
+
+            if action != "GetSystemDateAndTime" and not verify_wsse_or_basic(
+                self.headers, root, ONVIF_USER, ONVIF_PASS
+            ):
+                self.send_error(401, "Unauthorized")
+                return
+
+            out = soap_wrap(build_soap_response(cam, action, root))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/soap+xml; charset=utf-8")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+    return OnvifHandler
+
+
+def build_probe_match(cam: dict[str, Any], msg_id: str) -> bytes:
+    port = int(cam["port"])
+    mac = cam["mac"]
+    model = cam["model"]
+    nick = cam["nickname"].replace(" ", "%20")
+    xaddr = f"http://{HOST_IP}:{port}/onvif/device_service"
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+        'xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" '
+        'xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" '
+        'xmlns:dn="http://www.onvif.org/ver10/network/wsdl">'
+        f"<s:Header><a:MessageID>urn:uuid:{uuid.uuid4()}</a:MessageID>"
+        f"<a:RelatesTo>{msg_id}</a:RelatesTo>"
+        "<a:To>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:To>"
+        "<a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/ProbeMatches</a:Action></s:Header>"
+        "<s:Body><d:ProbeMatches><d:ProbeMatch>"
+        f"<a:EndpointReference><a:Address>urn:uuid:wyze-onvif-{mac.lower()}</a:Address></a:EndpointReference>"
+        "<d:Types>dn:NetworkVideoTransmitter</d:Types>"
+        f"<d:Scopes>onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/hardware/{model} "
+        f"onvif://www.onvif.org/name/{nick} onvif://www.onvif.org/Profile/Streaming</d:Scopes>"
+        f"<d:XAddrs>{xaddr}</d:XAddrs><d:MetadataVersion>1</d:MetadataVersion>"
+        "</d:ProbeMatch></d:ProbeMatches></s:Body></s:Envelope>"
+    ).encode("utf-8")
+
+
+def ws_discovery_loop(cameras: list[dict[str, Any]]) -> None:
+    """Respond to ONVIF WS-Discovery probes on 239.255.255.250:3702."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("", 3702))
+        mreq = struct.pack("4sl", socket.inet_aton("239.255.255.250"), socket.INADDR_ANY)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        print("[ws-discovery] Listening on 239.255.255.250:3702", flush=True)
+    except Exception as ex:
+        print(f"[ws-discovery] Failed to bind 3702: {ex}", flush=True)
+        return
+
+    while True:
+        try:
+            data, addr = sock.recvfrom(4096)
+            text = data.decode("utf-8", errors="ignore")
+            if "Probe" not in text:
+                continue
+            msg_id = None
+            try:
+                root = ET.fromstring(text)
+                el = root.find(
+                    ".//{http://schemas.xmlsoap.org/ws/2004/08/addressing}MessageID"
+                )
+                if el is not None and el.text:
+                    msg_id = el.text.strip()
+            except ET.ParseError:
+                pass
+            if not msg_id:
+                continue
+            for cam in cameras:
+                sock.sendto(build_probe_match(cam, msg_id), addr)
+        except Exception as ex:
+            print(f"[ws-discovery] error: {ex}", flush=True)
+
+
+class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def main() -> None:
+    threading.Thread(target=ensure_go2rtc_rtsp_port, daemon=True).start()
+    cameras = load_cameras_from_config()
+    if not cameras:
+        print("[onvif] No cameras configured or discovered; exiting.", flush=True)
+        return
+
+    if WS_DISCOVERY_ENABLED:
+        threading.Thread(target=ws_discovery_loop, args=(cameras,), daemon=True).start()
+
+    for cam in cameras:
+        port = int(cam["port"])
+        srv = ThreadedTCPServer(("0.0.0.0", port), make_handler(cam))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        print(
+            f"[onvif] Serving {cam['nickname']} ({cam['name']}) on {HOST_IP}:{port} (PTZ={cam.get('ptz', False)})",
+            flush=True,
+        )
+
+    while True:
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    main()

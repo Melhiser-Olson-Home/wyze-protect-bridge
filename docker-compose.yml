@@ -1,0 +1,42 @@
+services:
+  wyze-bridge:
+    image: ghcr.io/idisposable/docker-wyze-bridge:edge
+    container_name: wyze-bridge
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      - WYZE_EMAIL=${WYZE_EMAIL}
+      - WYZE_PASSWORD=${WYZE_PASSWORD:-}
+      - WYZE_API_ID=${WYZE_API_ID}
+      - WYZE_API_KEY=${WYZE_API_KEY}
+      - WB_AUTH=${WB_AUTH:-false}
+      - WB_IP=${HOST_IP}
+      - BRIDGE_PORT=${BRIDGE_PORT:-5000}
+      - STATE_DIR=/config
+      # Enable WebRTC + AWS TURN for 2025/2026 Wyze firmwares and remote cameras
+      - MODEL_OVERRIDES=${MODEL_OVERRIDES:-HL_CAM4:is_webrtc=true;WYZE_CAKP2JFUS:is_webrtc=true;HL_PAN3:is_webrtc=true}
+    volumes:
+      - ./config:/config
+
+  onvif-bridge:
+    image: ghcr.io/dmkjr/wyze-protect-bridge:latest
+    build:
+      context: ./onvif-bridge
+    container_name: wyze-protect-onvif
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      - wyze-bridge
+    environment:
+      - HOST_IP=${HOST_IP}
+      - RTSP_PORT=${RTSP_PORT:-8555}
+      - GO2RTC_URL=http://127.0.0.1:1984
+      - WYZE_BRIDGE_URL=http://127.0.0.1:${BRIDGE_PORT:-5000}
+      - ONVIF_BASE_PORT=${ONVIF_BASE_PORT:-8001}
+      - ONVIF_INCLUDE_CAMERAS=${ONVIF_INCLUDE_CAMERAS:-}
+      - ONVIF_USER=${ONVIF_USER:-wyze}
+      - ONVIF_PASS=${ONVIF_PASS:-wyze1234}
+      - ONVIF_AUTH_REQUIRED=${ONVIF_AUTH_REQUIRED:-false}
+      - WS_DISCOVERY=${WS_DISCOVERY:-true}
+    volumes:
+      - ./config:/wyze-config
