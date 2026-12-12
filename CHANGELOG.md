@@ -5,6 +5,15 @@ All notable changes to **Wyze Protect Bridge** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-12
+
+### Added
+- **Modern Light & Dark Web Dashboard (`DASHBOARD_PORT=8080`):**
+  - System-aware Light & Dark themes (`prefers-color-scheme`) with persistent manual toggle.
+  - Responsive 2/3/4-column camera grid with Live Video (`go2rtc` WebRTC/MSE) and Snapshot preview modes, search & PTZ filters, and live telemetry badges.
+  - One-click copy for ONVIF adoption addresses and H.264 RTSP URLs, interactive PTZ control pad for Pan cameras (`POST /api/ptz/<cam>`), and a built-in **UniFi Protect & Keystone Setup** modal.
+- **Product Graphics:** Added custom hero banner (`docs/images/hero-banner.jpg`) and 4-stage architecture diagram (`docs/images/architecture.jpg`) to `README.md`.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

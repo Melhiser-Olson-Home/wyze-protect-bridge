@@ -1,0 +1,735 @@
+"""Modern Light/Dark Web Dashboard HTML/CSS/JS for Wyze Protect Bridge."""
+
+DASHBOARD_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wyze Protect Bridge</title>
+  <script>
+    (() => {
+      const saved = localStorage.getItem('wpb-theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const theme = saved || (prefersDark ? 'dark' : 'light');
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f6f9;
+      --bg-mesh: radial-gradient(900px 420px at 15% -10%, rgba(37, 99, 235, 0.10), transparent 60%),
+                 radial-gradient(700px 360px at 88% -8%, rgba(16, 185, 129, 0.08), transparent 60%);
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --surface-hover: #f1f5f9;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --ink: #0f172a;
+      --ink-muted: #5b677d;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.10);
+      --accent-hover: #1d4ed8;
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 10px 28px -12px rgba(15, 23, 42, 0.14);
+      --radius: 14px;
+      --radius-sm: 9px;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --cols: 3;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #090c12;
+      --bg-mesh: radial-gradient(900px 440px at 14% -12%, rgba(59, 130, 246, 0.16), transparent 60%),
+                 radial-gradient(760px 380px at 88% -8%, rgba(16, 185, 129, 0.11), transparent 60%);
+      --surface: #111622;
+      --surface-2: #161d2d;
+      --surface-hover: #1b2437;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ink: #f1f5f9;
+      --ink-muted: #8b97ad;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.15);
+      --accent-hover: #60a5fa;
+      --ok: #10b981;
+      --ok-soft: rgba(16, 185, 129, 0.16);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.16);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-md: 0 18px 38px -16px rgba(0, 0, 0, 0.65);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      background-image: var(--bg-mesh);
+      background-attachment: fixed;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .shell {
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+
+    /* Top bar */
+    header.topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+    }
+
+    .brand-mark {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, var(--accent), var(--ok));
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 700;
+      box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.55);
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.08rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    .metrics {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pill.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+    .pill.accent { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 0 3px var(--ok-soft);
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 36px;
+      padding: 0 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+    }
+
+    .btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn:active { transform: translateY(1px); }
+
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+    .btn.icon-only { width: 36px; padding: 0; }
+
+    /* Control bar */
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .controls-left, .controls-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .search {
+      height: 36px;
+      width: 240px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 0.84rem;
+    }
+
+    .seg {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--ink-muted);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .seg button.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    /* Camera Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    @media (max-width: 1120px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 700px)  { .grid { grid-template-columns: 1fr; } .shell { padding: 14px; } }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+    }
+
+    .card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-md);
+      border-color: var(--border-strong);
+    }
+
+    .media {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #06080d;
+      overflow: hidden;
+    }
+
+    .media img, .media iframe {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border: 0;
+      display: block;
+    }
+
+    .media-badges {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      backdrop-filter: blur(8px);
+      background: rgba(9, 12, 18, 0.72);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: var(--font-mono);
+    }
+
+    .chip.live { color: #34d399; }
+    .chip.ptz { color: #93c5fd; }
+
+    .card-body {
+      padding: 14px 16px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .cam-title {
+      margin: 0;
+      font-size: 0.96rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .cam-meta {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--ink-muted);
+      margin-top: 3px;
+    }
+
+    .endpoints {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+
+    .copy-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      cursor: pointer;
+      text-align: left;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .copy-btn:hover { background: var(--surface-hover); border-color: var(--accent); }
+    .copy-btn span.lbl { color: var(--ink-muted); font-weight: 600; }
+
+    /* PTZ Control Pad */
+    .ptz-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .ptz-label {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+    }
+
+    .ptz-pad {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .ptz-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--ink);
+      font-size: 0.85rem;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .ptz-btn:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+    /* Modal */
+    dialog {
+      max-width: 660px;
+      width: calc(100% - 32px);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 22px 24px;
+      box-shadow: var(--shadow-md);
+    }
+
+    dialog::backdrop {
+      background: rgba(5, 8, 15, 0.65);
+      backdrop-filter: blur(4px);
+    }
+
+    dialog h2 { margin: 0 0 6px; font-size: 1.1rem; }
+    dialog p { margin: 0 0 14px; font-size: 0.86rem; color: var(--ink-muted); line-height: 1.5; }
+
+    .kv-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+      margin-bottom: 16px;
+    }
+
+    .kv-table th, .kv-table td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .kv-table th { color: var(--ink-muted); font-weight: 600; font-size: 0.72rem; text-transform: uppercase; }
+    .kv-table td.mono { font-family: var(--font-mono); }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      padding: 10px 15px;
+      border-radius: 10px;
+      background: var(--ink);
+      color: var(--surface);
+      font-size: 0.82rem;
+      font-weight: 600;
+      box-shadow: var(--shadow-md);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 99;
+    }
+
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    .empty {
+      grid-column: 1 / -1;
+      text-align: center;
+      padding: 48px 20px;
+      color: var(--ink-muted);
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+            <circle cx="12" cy="13" r="3"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Wyze Protect Bridge</h1>
+          <div class="brand-sub" id="subtitle">ONVIF · PTZ · UniFi Protect &amp; Keystone AI</div>
+        </div>
+      </div>
+
+      <div class="metrics" aria-live="polite">
+        <span class="pill ok"><span class="dot"></span><span id="m-count">0 Cameras</span></span>
+        <span class="pill accent" id="m-ptz">0 PTZ</span>
+        <span class="pill" id="m-rtsp">RTSP :8555</span>
+        <span class="pill" id="m-wsd">WS-Discovery</span>
+      </div>
+
+      <div class="actions">
+        <button class="btn primary" id="btn-adopt" type="button">Protect &amp; Keystone Setup</button>
+        <button class="btn icon-only" id="btn-theme" type="button" aria-label="Toggle light and dark theme" title="Toggle Light / Dark Mode">◐</button>
+      </div>
+    </header>
+
+    <section class="controls" aria-label="Camera filters and display controls">
+      <div class="controls-left">
+        <input class="search" id="search" type="search" placeholder="Filter cameras by name or model…" aria-label="Filter cameras" />
+        <div class="seg" role="group" aria-label="Camera filter">
+          <button class="active" data-filter="all" type="button">All</button>
+          <button data-filter="ptz" type="button">PTZ</button>
+        </div>
+      </div>
+
+      <div class="controls-right">
+        <div class="seg" role="group" aria-label="Preview mode">
+          <button class="active" data-mode="live" type="button">Live Video</button>
+          <button data-mode="snapshot" type="button">Snapshots</button>
+        </div>
+        <div class="seg" role="group" aria-label="Grid columns">
+          <button data-cols="2" type="button">2</button>
+          <button class="active" data-cols="3" type="button">3</button>
+          <button data-cols="4" type="button">4</button>
+        </div>
+        <button class="btn" id="btn-refresh" type="button">Refresh</button>
+      </div>
+    </section>
+
+    <main class="grid" id="grid"></main>
+  </div>
+
+  <dialog id="adopt-modal">
+    <h2>Adopt into UniFi Protect &amp; Keystone AI</h2>
+    <p>Enable <strong>Discover Third-Party Cameras</strong> in UniFi Protect → Settings → System → Advanced. Cameras auto-appear via WS-Discovery, or use the <strong>?</strong> icon → <strong>Try Advanced Adoption</strong> with the endpoints below. Pair adopted cameras with your <strong>Keystone virtual AI Port</strong> for local smart detections, descriptions, faces, and Find Anything search.</p>
+    <table class="kv-table">
+      <thead><tr><th>Camera</th><th>ONVIF Address</th><th>RTSP (H.264)</th><th>PTZ</th></tr></thead>
+      <tbody id="adopt-rows"></tbody>
+    </table>
+    <p id="adopt-creds" style="font-family: var(--font-mono); font-size: 0.78rem;"></p>
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button class="btn primary" id="btn-close-modal" type="button">Done</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const state = {
+      data: null,
+      filter: 'all',
+      mode: localStorage.getItem('wpb-mode') || 'live',
+      cols: Number(localStorage.getItem('wpb-cols') || 3),
+      query: '',
+    };
+
+    const toastEl = document.getElementById('toast');
+    let toastTimer;
+    function toast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+    }
+
+    async function copyText(text, label) {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(`Copied ${label}`);
+      } catch {
+        toast(text);
+      }
+    }
+
+    document.getElementById('btn-theme').addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem('wpb-theme', next);
+    });
+
+    function applyCols(n) {
+      state.cols = n;
+      localStorage.setItem('wpb-cols', String(n));
+      document.documentElement.style.setProperty('--cols', String(n));
+      document.querySelectorAll('[data-cols]').forEach(b => b.classList.toggle('active', Number(b.dataset.cols) === n));
+    }
+
+    function applyMode(mode) {
+      state.mode = mode;
+      localStorage.setItem('wpb-mode', mode);
+      document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+      render();
+    }
+
+    document.querySelectorAll('[data-cols]').forEach(b => b.addEventListener('click', () => applyCols(Number(b.dataset.cols))));
+    document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => applyMode(b.dataset.mode)));
+    document.querySelectorAll('[data-filter]').forEach(b => b.addEventListener('click', () => {
+      state.filter = b.dataset.filter;
+      document.querySelectorAll('[data-filter]').forEach(x => x.classList.toggle('active', x === b));
+      render();
+    }));
+
+    document.getElementById('search').addEventListener('input', e => {
+      state.query = e.target.value.trim().toLowerCase();
+      render();
+    });
+
+    const modal = document.getElementById('adopt-modal');
+    document.getElementById('btn-adopt').addEventListener('click', () => modal.showModal());
+    document.getElementById('btn-close-modal').addEventListener('click', () => modal.close());
+
+    async function sendPtz(cam, pan, tilt, home = false) {
+      try {
+        const res = await fetch(`/api/ptz/${encodeURIComponent(cam)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pan, tilt, home })
+        });
+        toast(res.ok ? `PTZ sent to ${cam}` : `PTZ error (${res.status})`);
+      } catch {
+        toast('PTZ request failed');
+      }
+    }
+
+    function render() {
+      const grid = document.getElementById('grid');
+      if (!state.data) return;
+      const cams = state.data.cameras.filter(c => {
+        if (state.filter === 'ptz' && !c.ptz) return false;
+        if (state.query && !`${c.nickname} ${c.name} ${c.model}`.toLowerCase().includes(state.query)) return false;
+        return true;
+      });
+
+      if (!cams.length) {
+        grid.innerHTML = '<div class="empty">No cameras match your current filter.</div>';
+        return;
+      }
+
+      const host = state.data.host_ip;
+      const go2rtcPort = state.data.go2rtc_port || 1984;
+      const ts = Date.now();
+
+      grid.innerHTML = cams.map(c => {
+        const onvifAddr = `${host}:${c.port}`;
+        const mediaHtml = state.mode === 'live'
+          ? `<iframe src="http://${host}:${go2rtcPort}/stream.html?src=${encodeURIComponent(c.name)}&mode=webrtc,mse" allow="autoplay; fullscreen" loading="lazy" title="${c.nickname} live stream"></iframe>`
+          : `<img src="/api/snapshot/${encodeURIComponent(c.name)}?t=${ts}" alt="${c.nickname} snapshot" loading="lazy" />`;
+
+        const ptzHtml = c.ptz ? `
+          <div class="ptz-bar">
+            <span class="ptz-label">PTZ Control</span>
+            <div class="ptz-pad">
+              <button class="ptz-btn" type="button" aria-label="Pan left" onclick="sendPtz('${c.name}', -0.5, 0)">◀</button>
+              <button class="ptz-btn" type="button" aria-label="Tilt up" onclick="sendPtz('${c.name}', 0, 0.5)">▲</button>
+              <button class="ptz-btn" type="button" aria-label="Home position" onclick="sendPtz('${c.name}', 0, 0, true)">⌂</button>
+              <button class="ptz-btn" type="button" aria-label="Tilt down" onclick="sendPtz('${c.name}', 0, -0.5)">▼</button>
+              <button class="ptz-btn" type="button" aria-label="Pan right" onclick="sendPtz('${c.name}', 0.5, 0)">▶</button>
+            </div>
+          </div>` : '';
+
+        return `
+          <article class="card">
+            <div class="media">
+              ${mediaHtml}
+              <div class="media-badges">
+                <span class="chip live">● ${c.width}×${c.height}</span>
+                ${c.ptz ? '<span class="chip ptz">PTZ</span>' : `<span class="chip">${c.model}</span>`}
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="card-head">
+                <div>
+                  <h2 class="cam-title">${c.nickname}</h2>
+                  <div class="cam-meta">${c.model} · FW ${c.fw} · ${c.mac}</div>
+                </div>
+              </div>
+              <div class="endpoints">
+                <button class="copy-btn" type="button" onclick="copyText('${onvifAddr}', 'ONVIF address')">
+                  <span class="lbl">ONVIF</span><span>${onvifAddr}</span>
+                </button>
+                <button class="copy-btn" type="button" onclick="copyText('${c.rtsp}', 'RTSP URL')">
+                  <span class="lbl">RTSP</span><span>:${state.data.rtsp_port}/${c.name}</span>
+                </button>
+              </div>
+              ${ptzHtml}
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    async function load() {
+      const res = await fetch('/api/status');
+      state.data = await res.json();
+      const cams = state.data.cameras || [];
+      document.getElementById('m-count').textContent = `${cams.length} Camera${cams.length === 1 ? '' : 's'}`;
+      document.getElementById('m-ptz').textContent = `${cams.filter(c => c.ptz).length} PTZ`;
+      document.getElementById('m-rtsp').textContent = `RTSP :${state.data.rtsp_port}`;
+      document.getElementById('m-wsd').textContent = state.data.ws_discovery ? 'WS-Discovery ON' : 'WS-Discovery OFF';
+      document.getElementById('adopt-creds').textContent = `ONVIF Username: ${state.data.onvif_user}  |  Password: ${state.data.onvif_pass_hint}`;
+      document.getElementById('adopt-rows').innerHTML = cams.map(c =>
+        `<tr><td>${c.nickname}</td><td class="mono">${state.data.host_ip}:${c.port}</td><td class="mono">${c.rtsp}</td><td>${c.ptz ? 'Yes' : '—'}</td></tr>`
+      ).join('');
+      applyCols(state.cols);
+      applyMode(state.mode);
+    }
+
+    document.getElementById('btn-refresh').addEventListener('click', load);
+    load();
+  </script>
+</body>
+</html>
+"""

@@ -111,5 +111,13 @@ class TestAuth(unittest.TestCase):
             self.assertFalse(server.verify_wsse_or_basic({}, None, "wyze", "secret"))
 
 
+class TestDashboardUI(unittest.TestCase):
+    def test_dashboard_html_has_theme_toggle_and_api_hooks(self):
+        self.assertIn("prefers-color-scheme: dark", server.DASHBOARD_HTML)
+        self.assertIn("data-theme", server.DASHBOARD_HTML)
+        self.assertIn("/api/status", server.DASHBOARD_HTML)
+        self.assertIn("/api/ptz/", server.DASHBOARD_HTML)
+
+
 if __name__ == "__main__":
     unittest.main()

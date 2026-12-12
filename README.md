@@ -1,3 +1,14 @@
+<p align="center">
+  <img src="docs/images/hero-banner.jpg" alt="Wyze Protect Bridge — ONVIF, PTZ, WebRTC, UniFi Protect + Keystone AI" width="100%" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/dmkjr/wyze-protect-bridge/releases/latest"><img src="https://img.shields.io/github/v/release/dmkjr/wyze-protect-bridge?color=2563eb&label=release" alt="Latest Release" /></a>
+  <a href="https://github.com/dmkjr/wyze-protect-bridge/actions/workflows/ci.yml"><img src="https://github.com/dmkjr/wyze-protect-bridge/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+  <a href="https://github.com/dmkjr/wyze-protect-bridge/pkgs/container/wyze-protect-bridge"><img src="https://img.shields.io/badge/ghcr.io-multiarch-10b981?logo=docker&logoColor=white" alt="GHCR Multiarch" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748b" alt="MIT License" /></a>
+</p>
+
 # Wyze Protect Bridge
 
 A free, open-source bridge that brings **Wyze cameras** (including **2025/2026 firmwares** and **remote-network cameras**) into **UniFi Protect**, **[Keystone](https://github.com/seeARMS/keystone)** (virtual AI Key & AI Port), Home Assistant, and any RTSP/WebRTC client — with **ONVIF auto-discovery** and **ONVIF PTZ** support.
@@ -16,25 +27,13 @@ No legacy Python TUTK 4.2.1 binaries. No MediaMTX. No firmware downgrades.
 
 ## Architecture
 
-```
-Wyze Cameras (Local LAN + Remote Networks via AWS TURN)
-        │
-        ▼
-  wyze-bridge (Go + go2rtc)
-   ├── WebUI:   http://<HOST_IP>:5000
-   ├── go2rtc:  http://<HOST_IP>:1984
-   └── RTSP:    rtsp://<HOST_IP>:8555/<cam>?video=h264
-        │
-        ▼
-  onvif-bridge (ghcr.io/dmkjr/wyze-protect-bridge)
-   ├── WS-Discovery:  UDP 239.255.255.250:3702
-   ├── Camera 1:      http://<HOST_IP>:8001  (ONVIF + /snapshot)
-   ├── Camera 2:      http://<HOST_IP>:8002  (ONVIF + PTZ + /snapshot)
-   └── ...
-        │
-        ▼
-  UniFi Protect ──▶ Keystone (AI Key / Virtual AI Port)
-```
+<p align="center">
+  <img src="docs/images/architecture.jpg" alt="Wyze Protect Bridge 4-Stage Architecture" width="100%" />
+</p>
+
+- **Control Dashboard:** `http://<HOST_IP>:8080` — modern Light & Dark mode UI with live video/snapshot previews, one-click ONVIF & RTSP copy, interactive PTZ control pads, and a UniFi Protect / Keystone adoption modal.
+- **Wyze Bridge WebUI:** `http://<HOST_IP>:5000` · **go2rtc API:** `http://<HOST_IP>:1984` · **RTSP:** `rtsp://<HOST_IP>:8555/<cam>?video=h264`
+- **ONVIF Endpoints:** `http://<HOST_IP>:8001`, `:8002`, … (auto-discovered via UDP `239.255.255.250:3702`)
 
 ## Quick Start
 
@@ -56,7 +55,7 @@ Edit `.env` and fill in `HOST_IP`, `WYZE_EMAIL`, `WYZE_PASSWORD`, `WYZE_API_ID`,
 docker compose up -d
 ```
 
-Open **`http://<HOST_IP>:5000`** to verify your cameras are streaming live.
+Open **`http://<HOST_IP>:8080`** for the modern **Wyze Protect Bridge Dashboard** (with Light/Dark mode, live streams, PTZ controls, and one-click Protect adoption details), or **`http://<HOST_IP>:5000`** for the underlying `wyze-bridge` UI.
 
 ### 3. Adopt into UniFi Protect & Add Local AI with Keystone
 
@@ -105,6 +104,7 @@ Full step-by-step instructions are in [docs/unifi-protect-keystone.md](docs/unif
 | `WYZE_API_ID` | *(required)* | Wyze Developer API Key ID |
 | `WYZE_API_KEY` | *(required)* | Wyze Developer API Key |
 | `BRIDGE_PORT` | `5000` | WebUI port for `wyze-bridge` |
+| `DASHBOARD_PORT` | `8080` | Port for the modern Light/Dark Wyze Protect Bridge Dashboard (`0` to disable) |
 | `RTSP_PORT` | `8555` | RTSP port for `go2rtc` (defaults to `8555` to avoid colliding with Home Assistant's `:8554`) |
 | `MODEL_OVERRIDES` | `HL_CAM4:is_webrtc=true;WYZE_CAKP2JFUS:is_webrtc=true;HL_PAN3:is_webrtc=true` | Semicolon-separated model overrides passed to `wyze-bridge` |
 | `ONVIF_BASE_PORT` | `8001` | Starting TCP port for auto-discovered ONVIF camera endpoints |

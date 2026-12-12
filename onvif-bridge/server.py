@@ -21,8 +21,11 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any
 
+from ui import DASHBOARD_HTML
+
 HOST_IP = os.getenv("HOST_IP", "127.0.0.1")
 RTSP_PORT = int(os.getenv("RTSP_PORT", "8555"))
+DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
 GO2RTC_URL = os.getenv("GO2RTC_URL", "http://127.0.0.1:1984").rstrip("/")
 WYZE_BRIDGE_URL = os.getenv("WYZE_BRIDGE_URL", "http://127.0.0.1:5000").rstrip("/")
 GO2RTC_YAML = os.getenv("GO2RTC_YAML", "/wyze-config/go2rtc.yaml")
@@ -595,6 +598,116 @@ class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 
+def make_dashboard_handler(cameras: list[dict[str, Any]]):
+    cam_map = {c["name"]: c for c in cameras}
+
+    class DashboardHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            print(f"[ui:{DASHBOARD_PORT}] {self.address_string()} {fmt % args}", flush=True)
+
+        def do_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/index.html"):
+                body = DASHBOARD_HTML.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if path == "/api/status":
+                go2rtc_port = int(GO2RTC_URL.rsplit(":", 1)[-1]) if ":" in GO2RTC_URL else 1984
+                payload = json.dumps(
+                    {
+                        "status": "ok",
+                        "host_ip": HOST_IP,
+                        "rtsp_port": RTSP_PORT,
+                        "go2rtc_port": go2rtc_port,
+                        "ws_discovery": WS_DISCOVERY_ENABLED,
+                        "onvif_user": ONVIF_USER,
+                        "onvif_pass_hint": "configured via ONVIF_PASS" if ONVIF_AUTH_REQUIRED else ONVIF_PASS,
+                        "cameras": [
+                            {
+                                "name": c["name"],
+                                "nickname": c["nickname"],
+                                "mac": format_mac(c["mac"]),
+                                "model": c["model"],
+                                "fw": c.get("fw", "1.0.0"),
+                                "port": int(c["port"]),
+                                "width": int(c.get("width", 1920)),
+                                "height": int(c.get("height", 1080)),
+                                "ptz": bool(c.get("ptz", False)),
+                                "rtsp": f"rtsp://{HOST_IP}:{RTSP_PORT}/{c['name']}?video=h264",
+                            }
+                            for c in cameras
+                        ],
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+
+            if path.startswith("/api/snapshot/"):
+                cam_name = path.removeprefix("/api/snapshot/").strip("/")
+                if cam_name not in cam_map:
+                    self.send_error(404, "Unknown camera")
+                    return
+                try:
+                    with urllib.request.urlopen(
+                        f"{GO2RTC_URL}/api/frame.jpeg?src={cam_name}", timeout=15
+                    ) as r:
+                        data = r.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except Exception as ex:
+                    self.send_error(503, str(ex))
+                return
+
+            self.send_error(404, "Not found")
+
+        def do_POST(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path.startswith("/api/ptz/"):
+                cam_name = path.removeprefix("/api/ptz/").strip("/")
+                cam = cam_map.get(cam_name)
+                if not cam or not cam.get("ptz"):
+                    self.send_error(404, "PTZ camera not found")
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length else b"{}"
+                try:
+                    req_data = json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    self.send_error(400, "Invalid JSON")
+                    return
+                res = send_wyze_ptz(
+                    cam["mac"],
+                    cam["model"],
+                    float(req_data.get("pan", 0.0)),
+                    float(req_data.get("tilt", 0.0)),
+                    bool(req_data.get("home", False)),
+                )
+                body = json.dumps(res).encode("utf-8")
+                self.send_response(200 if res.get("ok") else 502)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            self.send_error(404, "Not found")
+
+    return DashboardHandler
+
+
 def main() -> None:
     threading.Thread(target=ensure_go2rtc_rtsp_port, daemon=True).start()
     cameras = load_cameras_from_config()
@@ -604,6 +717,11 @@ def main() -> None:
 
     if WS_DISCOVERY_ENABLED:
         threading.Thread(target=ws_discovery_loop, args=(cameras,), daemon=True).start()
+
+    if DASHBOARD_PORT > 0:
+        ui_srv = ThreadedTCPServer(("0.0.0.0", DASHBOARD_PORT), make_dashboard_handler(cameras))
+        threading.Thread(target=ui_srv.serve_forever, daemon=True).start()
+        print(f"[ui] Dashboard listening on http://{HOST_IP}:{DASHBOARD_PORT}", flush=True)
 
     for cam in cameras:
         port = int(cam["port"])
