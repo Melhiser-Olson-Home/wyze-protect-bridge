@@ -36,6 +36,10 @@ ONVIF_PASS = os.getenv("ONVIF_PASS", "wyze1234")
 ONVIF_AUTH_REQUIRED = os.getenv("ONVIF_AUTH_REQUIRED", "false").lower() == "true"
 ONVIF_BASE_PORT = int(os.getenv("ONVIF_BASE_PORT", "8001"))
 WS_DISCOVERY_ENABLED = os.getenv("WS_DISCOVERY", "true").lower() != "false"
+TELEMETRY_ENABLED = os.getenv("TELEMETRY", "true").lower() != "false"
+TELEMETRY_URL = os.getenv("TELEMETRY_URL", "").strip()
+TELEMETRY_ID_FILE = os.getenv("TELEMETRY_ID_FILE", "/wyze-config/.telemetry_id")
+APP_VERSION = os.getenv("APP_VERSION", "1.2.0")
 CAMERA_ALLOWLIST = {
     c.strip().lower()
     for c in os.getenv("ONVIF_INCLUDE_CAMERAS", "").split(",")
@@ -730,12 +734,60 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
     return DashboardHandler
 
 
+def get_or_create_install_id(id_file: str = TELEMETRY_ID_FILE) -> str:
+    """Return a locally generated random UUIDv4 (never derived from MAC, IP, or account)."""
+    try:
+        if os.path.isfile(id_file):
+            existing = open(id_file, "r", encoding="utf-8").read().strip()
+            if existing:
+                return existing
+        new_id = str(uuid.uuid4())
+        os.makedirs(os.path.dirname(id_file) or ".", exist_ok=True)
+        with open(id_file, "w", encoding="utf-8") as f:
+            f.write(new_id)
+        return new_id
+    except OSError:
+        return str(uuid.uuid4())
+
+
+def build_telemetry_payload(camera_count: int, install_id: str | None = None) -> dict[str, Any]:
+    """Build strictly anonymous telemetry payload: install_id, version, and integer camera count only."""
+    return {
+        "install_id": install_id or get_or_create_install_id(),
+        "version": APP_VERSION,
+        "cameras": int(camera_count),
+    }
+
+
+def telemetry_loop(camera_count: int) -> None:
+    """Send anonymous install + camera count heartbeat every 24h when TELEMETRY=true and TELEMETRY_URL is set."""
+    if not TELEMETRY_ENABLED or not TELEMETRY_URL:
+        return
+    install_id = get_or_create_install_id()
+    while True:
+        try:
+            payload = json.dumps(build_telemetry_payload(camera_count, install_id)).encode("utf-8")
+            req = urllib.request.Request(
+                TELEMETRY_URL,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=5).read()
+        except Exception:
+            pass
+        time.sleep(24 * 60 * 60)
+
+
 def main() -> None:
     threading.Thread(target=ensure_go2rtc_rtsp_port, daemon=True).start()
     cameras = load_cameras_from_config()
     if not cameras:
         print("[onvif] No cameras configured or discovered; exiting.", flush=True)
         return
+
+    if TELEMETRY_ENABLED and TELEMETRY_URL:
+        threading.Thread(target=telemetry_loop, args=(len(cameras),), daemon=True).start()
 
     if WS_DISCOVERY_ENABLED:
         threading.Thread(target=ws_discovery_loop, args=(cameras,), daemon=True).start()

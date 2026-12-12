@@ -39,5 +39,6 @@ services:
       - ONVIF_PASS=${ONVIF_PASS:-wyze1234}
       - ONVIF_AUTH_REQUIRED=${ONVIF_AUTH_REQUIRED:-false}
       - WS_DISCOVERY=${WS_DISCOVERY:-true}
+      - TELEMETRY=${TELEMETRY:-true}
     volumes:
       - ./config:/wyze-config

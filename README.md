@@ -112,6 +112,18 @@ Full step-by-step instructions are in [docs/unifi-protect-keystone.md](docs/unif
 | `ONVIF_USER` / `ONVIF_PASS` | `wyze` / `wyze1234` | Credentials for ONVIF adoption |
 | `ONVIF_AUTH_REQUIRED` | `false` | Set `true` to enforce HTTP Basic / WS-Security UsernameToken auth on ONVIF SOAP requests |
 | `WS_DISCOVERY` | `true` | Enable UDP multicast WS-Discovery (`239.255.255.250:3702`) for UniFi Protect auto-discovery |
+| `TELEMETRY` | `true` | Set `false` to opt out of anonymous install & camera-count telemetry (disabled unless `TELEMETRY_URL` is configured) |
+
+## Privacy & Anonymous Telemetry
+
+We respect your privacy. **Wyze Protect Bridge does not track, log, or transmit anything outside of anonymous download/install counts and total camera counts** so we know how many devices are running on the bridge.
+
+- **What is sent (at most once every 24 hours, only when `TELEMETRY=true` and `TELEMETRY_URL` is set):**
+  ```json
+  { "install_id": "<random-uuid>", "version": "1.2.0", "cameras": 4 }
+  ```
+- **What is NEVER collected or stored:** IP addresses, Wyze emails/credentials, camera names, MAC addresses, network topology, or any video/audio data.
+- **One-line opt-out:** Set `TELEMETRY=false` in `.env` to disable telemetry completely. The full telemetry collector source is open-source in [`telemetry-worker/worker.js`](telemetry-worker/worker.js).
 
 ## Credits & License
 

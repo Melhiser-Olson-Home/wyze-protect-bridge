@@ -119,5 +119,15 @@ class TestDashboardUI(unittest.TestCase):
         self.assertIn("/api/ptz/", server.DASHBOARD_HTML)
 
 
+class TestTelemetryPrivacy(unittest.TestCase):
+    def test_telemetry_payload_contains_only_anonymous_counts(self):
+        payload = server.build_telemetry_payload(7, install_id="12345678-1234-4123-8123-123456789abc")
+        self.assertEqual(set(payload.keys()), {"install_id", "version", "cameras"})
+        self.assertEqual(payload["cameras"], 7)
+        self.assertNotIn("mac", payload)
+        self.assertNotIn("ip", payload)
+        self.assertNotIn("email", payload)
+
+
 if __name__ == "__main__":
     unittest.main()

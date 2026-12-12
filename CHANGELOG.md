@@ -5,6 +5,14 @@ All notable changes to **Wyze Protect Bridge** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-12
+
+### Added
+- **Optional Privacy-First Anonymous Telemetry:**
+  - Added 24-hour anonymous heartbeat in `onvif-bridge/server.py` sending strictly `{ install_id, version, cameras }` (zero IPs, emails, camera names, or MACs), with one-line `TELEMETRY=false` opt-out.
+  - Added ready-to-deploy open-source Cloudflare Worker counter (`telemetry-worker/worker.js` + `wrangler.toml`) that discards client IPs/headers and serves live 24h/7d/30d install & camera totals.
+  - Added transparent **Privacy & Anonymous Telemetry** policy in `README.md`.
+
 ## [1.1.1] - 2026-12-12
 
 ### Security & Reliability

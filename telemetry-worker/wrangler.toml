@@ -1,0 +1,11 @@
+name = "wyze-protect-bridge-telemetry"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Create the KV namespace once with:
+#   npx wrangler kv namespace create STATS_KV
+# Then paste the returned id below and run:
+#   npx wrangler deploy
+[[kv_namespaces]]
+binding = "STATS_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
