@@ -58,12 +58,30 @@ docker compose up -d
 
 Open **`http://<HOST_IP>:5000`** to verify your cameras are streaming live.
 
-### 3. Adopt into UniFi Protect & Keystone
+### 3. Adopt into UniFi Protect & Add Local AI with Keystone
 
 See the full walkthrough in [docs/unifi-protect-keystone.md](docs/unifi-protect-keystone.md):
 1. In **UniFi Protect → Settings → System → Advanced**, enable **Discover Third-Party Cameras**.
 2. Open **UniFi Protect → UniFi Devices**: your Wyze cameras will auto-appear via WS-Discovery (or click the **`?`** icon → **Try Advanced Adoption** and enter `<HOST_IP>:8001`, `<HOST_IP>:8002`, etc.).
-3. Pair adopted cameras with your **Keystone** virtual AI Port for smart detections, event descriptions, face/plate recognition, and Find Anything search.
+
+## Adding Local AI Functionality with Keystone
+
+By default, third-party ONVIF cameras in UniFi Protect record continuously but do not get UniFi's AI smart detections unless paired with Ubiquiti's paid AI Port ($199) and AI Key ($799).
+
+By pairing **Wyze Protect Bridge** with **[Keystone](https://github.com/seeARMS/keystone)** (a free, open-source virtual AI Key and AI Port for UniFi Protect), your Wyze cameras get full native Protect AI features using local models — **no cloud subscriptions and no extra Ubiquiti hardware**:
+
+- **Smart Detections (Virtual AI Port):** Person, vehicle, animal, package, and audio detections, plus custom zones, line crossing, and loitering on your Wyze cameras inside Protect.
+- **Plain-English & Photo Search (Find Anything):** Search your Wyze footage natively in Protect's search bar (e.g. *"UPS driver carrying a box"* or *"red car today"*).
+- **AI Event Descriptions:** Local vision-model summaries (via Ollama or API) written directly onto Protect events and tags.
+- **Face & License Plate Recognition:** Recognize known faces and license plates on your Wyze cameras right inside Protect's **Faces** and **Known Vehicles** tabs.
+- **Smart Audio & Speech Transcripts:** Detect barking, baby crying, alarms, glass break, and transcribe speech directly on the Protect timeline.
+
+### Quick Keystone Setup
+1. Install Keystone on your Docker host or Home Assistant ([keystone.armstr.ng/docs/install](https://keystone.armstr.ng/docs/install/)) and adopt it in **UniFi Protect → UniFi Devices**.
+2. In **UniFi Protect → UniFi Devices**, open your adopted Keystone **AI Port** → **Pair Cameras**, and select your adopted Wyze cameras.
+3. Enable Smart Detections, Event Descriptions, Faces, and License Plates in Keystone and Protect.
+
+Full step-by-step instructions are in [docs/unifi-protect-keystone.md](docs/unifi-protect-keystone.md).
 
 ## Camera Compatibility
 
@@ -97,6 +115,7 @@ See the full walkthrough in [docs/unifi-protect-keystone.md](docs/unifi-protect-
 
 ## Credits & License
 
-- Built on top of [`IDisposable/docker-wyze-bridge`](https://github.com/IDisposable/docker-wyze-bridge) and [`AlexxIT/go2rtc`](https://github.com/AlexxIT/go2rtc).
-- Designed to pair seamlessly with [`seeARMS/keystone`](https://github.com/seeARMS/keystone) for UniFi Protect.
-- Original code in this repository is licensed under the [MIT License](LICENSE).
+- **Original Foundation:** Deepest credit to [`mrlt8/docker-wyze-bridge`](https://github.com/mrlt8/docker-wyze-bridge), who pioneered local Wyze camera bridging and inspired this entire ecosystem. Although the original upstream repository is no longer actively maintained, this project carries the torch forward and is actively maintained for modern Wyze firmwares and UniFi Protect.
+- **Streaming Engine:** Powered by [`IDisposable/docker-wyze-bridge`](https://github.com/IDisposable/docker-wyze-bridge) (Go rewrite) and [`AlexxIT/go2rtc`](https://github.com/AlexxIT/go2rtc).
+- **AI Integration:** Built to pair seamlessly with [`seeARMS/keystone`](https://github.com/seeARMS/keystone) (by Colin Armstrong) for UniFi Protect.
+- **License:** Original code in this repository is free and open-source under the [MIT License](LICENSE).

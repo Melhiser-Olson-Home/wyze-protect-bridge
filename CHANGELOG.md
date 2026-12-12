@@ -22,5 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Full `README.md`, `CHANGELOG.md`, and [UniFi Protect & Keystone guide](docs/unifi-protect-keystone.md).
   - Unit test suite (`tests/test_onvif_bridge.py`) and GitHub Actions multi-arch (`linux/amd64`, `linux/arm64`) GHCR publishing workflow.
 
+### Documentation & Attribution
+- Credited [`mrlt8/docker-wyze-bridge`](https://github.com/mrlt8/docker-wyze-bridge) as the original foundation, alongside [`IDisposable/docker-wyze-bridge`](https://github.com/IDisposable/docker-wyze-bridge), [`AlexxIT/go2rtc`](https://github.com/AlexxIT/go2rtc), and [`seeARMS/keystone`](https://github.com/seeARMS/keystone).
+- Expanded `README.md` and `docs/unifi-protect-keystone.md` with full setup instructions for adding local AI features (Smart Detections, Find Anything search, Event Descriptions, Face & License Plate Recognition) via Keystone's virtual AI Port.
+
 ### Removed
 - All legacy Python `wyzecam` / closed-source TUTK SDK 4.2.1 (`libIOTCAPIs_ALL.so`) and MediaMTX code that no longer functions with 2025/2026 Wyze camera firmwares.

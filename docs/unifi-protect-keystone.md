@@ -17,11 +17,34 @@ With `WS_DISCOVERY=true` (enabled by default), each camera exposed by `onvif-bri
   2. Click **Try Advanced Adoption**.
   3. Enter the camera's ONVIF `IP:Port` (e.g. `10.0.10.199:8001`, `10.0.10.199:8002`) and your `ONVIF_USER` / `ONVIF_PASS` (default: `wyze` / `wyze1234`).
 
-## 3. Pair with Keystone (Virtual AI Port)
+## 3. Add Local AI Functionality with Keystone
 
-1. Ensure Keystone is adopted in **UniFi Protect → UniFi Devices** as a virtual AI Key / AI Port.
-2. Open your virtual **AI Port** in Protect → **Pair Cameras**, and select your adopted Wyze ONVIF cameras.
-3. Keystone will automatically run smart detections (person, vehicle, animal, package, audio), generate event descriptions, and index clips for **Find Anything** search.
+Third-party ONVIF cameras in UniFi Protect normally only get continuous recording. Pairing them with **[Keystone](https://github.com/seeARMS/keystone)** unlocks Protect's full AI feature set locally with zero cloud fees:
+
+### Install Keystone (Docker Compose)
+If you don't have Keystone installed yet:
+
+```bash
+mkdir keystone && cd keystone
+curl -fsSLO https://raw.githubusercontent.com/seeARMS/keystone/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/seeARMS/keystone/main/scripts/setup-compose.py
+python3 setup-compose.py
+docker compose up -d
+```
+
+*(Other install methods — Home Assistant OS add-on, Proxmox LXC, Unraid, macOS Apple Silicon — are covered at [keystone.armstr.ng/docs/install](https://keystone.armstr.ng/docs/install/).)*
+
+### Adopt Keystone & Pair Your Wyze Cameras
+1. Open **UniFi Protect → UniFi Devices** and adopt **Keystone** as a virtual **AI Key** and **AI Port** (enable the virtual AI Port in Keystone's config/dashboard — supports up to 10 HD third-party ONVIF cameras).
+2. In **UniFi Protect → UniFi Devices**, click your adopted **AI Port** → **Pair Cameras**.
+3. Select the Wyze ONVIF cameras you adopted in Step 2 (e.g., *Man Cave*, *Dayroom Cam*, *Living Room*).
+4. In each paired Wyze camera's Protect settings (**Recording Mode / Detection Settings**), turn on:
+   - **Smart Detections:** Person, Vehicle, Animal, Package, and Smart Audio alarms
+   - **Detection Zones / Line Crossing / Loitering**
+   - **Face Recognition & License Plate Recognition** (if enabled in Keystone)
+   - **Event Descriptions & Find Anything** (plain-English search across all Wyze clips in Protect's native search bar)
+
+For tuning vision models (Ollama / local GPU / Apple Silicon) and per-feature switches, see the [Keystone After-Adoption Guide](https://keystone.armstr.ng/docs/after-adoption/).
 
 ## 4. Using PTZ Controls
 
