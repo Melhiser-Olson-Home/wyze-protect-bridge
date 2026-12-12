@@ -37,7 +37,10 @@ ONVIF_AUTH_REQUIRED = os.getenv("ONVIF_AUTH_REQUIRED", "false").lower() == "true
 ONVIF_BASE_PORT = int(os.getenv("ONVIF_BASE_PORT", "8001"))
 WS_DISCOVERY_ENABLED = os.getenv("WS_DISCOVERY", "true").lower() != "false"
 TELEMETRY_ENABLED = os.getenv("TELEMETRY", "true").lower() != "false"
-TELEMETRY_URL = os.getenv("TELEMETRY_URL", "").strip()
+TELEMETRY_URL = os.getenv(
+    "TELEMETRY_URL",
+    "https://wyze-protect-bridge-telemetry.bigdk3.workers.dev/ping",
+).strip()
 TELEMETRY_ID_FILE = os.getenv("TELEMETRY_ID_FILE", "/wyze-config/.telemetry_id")
 APP_VERSION = os.getenv("APP_VERSION", "1.2.0")
 CAMERA_ALLOWLIST = {

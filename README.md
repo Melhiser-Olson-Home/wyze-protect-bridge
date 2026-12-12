@@ -112,13 +112,13 @@ Full step-by-step instructions are in [docs/unifi-protect-keystone.md](docs/unif
 | `ONVIF_USER` / `ONVIF_PASS` | `wyze` / `wyze1234` | Credentials for ONVIF adoption |
 | `ONVIF_AUTH_REQUIRED` | `false` | Set `true` to enforce HTTP Basic / WS-Security UsernameToken auth on ONVIF SOAP requests |
 | `WS_DISCOVERY` | `true` | Enable UDP multicast WS-Discovery (`239.255.255.250:3702`) for UniFi Protect auto-discovery |
-| `TELEMETRY` | `true` | Set `false` to opt out of anonymous install & camera-count telemetry (disabled unless `TELEMETRY_URL` is configured) |
+| `TELEMETRY` | `true` | Set `false` to opt out of anonymous install & camera-count telemetry |
 
 ## Privacy & Anonymous Telemetry
 
 We respect your privacy. **Wyze Protect Bridge does not track, log, or transmit anything outside of anonymous download/install counts and total camera counts** so we know how many devices are running on the bridge.
 
-- **What is sent (at most once every 24 hours, only when `TELEMETRY=true` and `TELEMETRY_URL` is set):**
+- **What is sent (at most once every 24 hours when `TELEMETRY=true`):**
   ```json
   { "install_id": "<random-uuid>", "version": "1.2.0", "cameras": 4 }
   ```
