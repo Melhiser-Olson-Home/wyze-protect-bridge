@@ -15,7 +15,7 @@ With `WS_DISCOVERY=true` (enabled by default), each camera exposed by `onvif-bri
 - **Manual / Advanced Adoption:** If a camera doesn't auto-appear (e.g. across VLANs without mDNS/multicast forwarding):
   1. In **UniFi Devices**, click the **`?`** icon next to the Search bar under **Overview**.
   2. Click **Try Advanced Adoption**.
-  3. Enter the camera's ONVIF `IP:Port` (e.g. `10.0.10.199:8001`, `10.0.10.199:8002`) and your `ONVIF_USER` / `ONVIF_PASS` (default: `wyze` / `wyze1234`).
+  3. Enter the camera's ONVIF `IP:Port` (e.g. `192.168.1.50:8001`, `192.168.1.50:8002`) and your `ONVIF_USER` / `ONVIF_PASS` (default: `wyze` / `wyze1234`).
 
 ## 3. Add Local AI Functionality with Keystone
 

@@ -5,6 +5,13 @@ All notable changes to **Wyze Protect Bridge** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-12
+
+### Security & Reliability
+- Escaped all camera metadata in the Web Dashboard (`ui.py`) and replaced inline event handlers with delegated click listeners to prevent XSS.
+- Added XML escaping in ONVIF SOAP & WS-Discovery responses, `64 KB` request body limits (`413 Payload Too Large`), `/health` endpoint + Docker `HEALTHCHECK`, auth enforcement on `/api/ptz/`, and redacted `ONVIF_PASS` from `/api/status`.
+- Replaced example LAN IP and test MAC values with RFC 5737 / placeholder fixtures.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

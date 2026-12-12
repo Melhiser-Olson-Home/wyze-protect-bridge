@@ -18,7 +18,7 @@ import server  # noqa: E402
 SAMPLE_CAM = {
     "name": "dayroom_cam",
     "nickname": "Dayroom Cam",
-    "mac": "D03F2794E215",
+    "mac": "AA11BB22CC33",
     "model": "HL_PAN3",
     "fw": "4.50.17.25",
     "port": 8002,
@@ -30,30 +30,30 @@ SAMPLE_CAM = {
 
 class TestOnvifResponses(unittest.TestCase):
     def test_format_mac(self):
-        self.assertEqual(server.format_mac("D03F2794E215"), "D0:3F:27:94:E2:15")
-        self.assertEqual(server.format_mac("d0-3f-27-94-e2-15"), "D0:3F:27:94:E2:15")
+        self.assertEqual(server.format_mac("AA11BB22CC33"), "AA:11:BB:22:CC:33")
+        self.assertEqual(server.format_mac("aa-11-bb-22-cc-33"), "AA:11:BB:22:CC:33")
 
     def test_get_stream_uri_uses_h264_query(self):
-        with patch.object(server, "HOST_IP", "10.0.10.199"), patch.object(
+        with patch.object(server, "HOST_IP", "192.168.1.50"), patch.object(
             server, "RTSP_PORT", 8555
         ):
             xml_body = server.build_soap_response(SAMPLE_CAM, "GetStreamUri")
             doc = ET.fromstring(server.soap_wrap(xml_body))
             uri = doc.findtext(".//{http://www.onvif.org/ver10/schema}Uri")
-            self.assertEqual(uri, "rtsp://10.0.10.199:8555/dayroom_cam?video=h264")
+            self.assertEqual(uri, "rtsp://192.168.1.50:8555/dayroom_cam?video=h264")
 
     def test_get_device_info_and_network_interfaces(self):
         xml_body = server.build_soap_response(SAMPLE_CAM, "GetDeviceInformation")
         doc = ET.fromstring(server.soap_wrap(xml_body))
         self.assertEqual(
             doc.findtext(".//{http://www.onvif.org/ver10/device/wsdl}SerialNumber"),
-            "D03F2794E215",
+            "AA11BB22CC33",
         )
         net_body = server.build_soap_response(SAMPLE_CAM, "GetNetworkInterfaces")
         net_doc = ET.fromstring(server.soap_wrap(net_body))
         self.assertEqual(
             net_doc.findtext(".//{http://www.onvif.org/ver10/schema}HwAddress"),
-            "D0:3F:27:94:E2:15",
+            "AA:11:BB:22:CC:33",
         )
 
     def test_ptz_capabilities_and_nodes_included_for_pan_camera(self):
@@ -71,11 +71,11 @@ class TestOnvifResponses(unittest.TestCase):
         self.assertNotIn("/onvif/ptz_service", caps)
 
     def test_ws_discovery_probe_match(self):
-        with patch.object(server, "HOST_IP", "10.0.10.199"):
+        with patch.object(server, "HOST_IP", "192.168.1.50"):
             raw = server.build_probe_match(SAMPLE_CAM, "urn:uuid:test-probe")
             doc = ET.fromstring(raw)
             xaddr = doc.findtext(".//{http://schemas.xmlsoap.org/ws/2005/04/discovery}XAddrs")
-            self.assertEqual(xaddr, "http://10.0.10.199:8002/onvif/device_service")
+            self.assertEqual(xaddr, "http://192.168.1.50:8002/onvif/device_service")
 
 
 class TestAuth(unittest.TestCase):

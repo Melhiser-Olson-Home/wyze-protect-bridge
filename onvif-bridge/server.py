@@ -20,6 +20,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from ui import DASHBOARD_HTML
 
@@ -40,6 +41,8 @@ CAMERA_ALLOWLIST = {
     for c in os.getenv("ONVIF_INCLUDE_CAMERAS", "").split(",")
     if c.strip()
 }
+
+MAX_BODY_BYTES = 64 * 1024
 
 PTZ_MODELS = {"WYZECP1_JEF", "HL_PAN2", "HL_PAN3", "HL_PAN4", "HL_PANP", "ME_WCO3"}
 MODEL_RESOLUTIONS = {
@@ -256,11 +259,11 @@ def build_soap_response(
 ) -> str:
     """Build ONVIF SOAP body XML for a given camera and action."""
     name = cam["name"]
-    nickname = cam["nickname"]
-    mac = cam["mac"]
-    mac_fmt = format_mac(mac)
-    model = cam["model"]
-    fw = cam.get("fw", "1.0.0")
+    nickname = xml_escape(cam["nickname"])
+    mac = xml_escape(cam["mac"])
+    mac_fmt = xml_escape(format_mac(cam["mac"]))
+    model = xml_escape(cam["model"])
+    fw = xml_escape(cam.get("fw", "1.0.0"))
     port = int(cam["port"])
     w = int(cam.get("width", 1920))
     h = int(cam.get("height", 1080))
@@ -503,6 +506,9 @@ def make_handler(cam: dict[str, Any]):
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
+            if length > MAX_BODY_BYTES:
+                self.send_error(413, "Payload Too Large")
+                return
             raw = self.rfile.read(length) if length else b""
             action = ""
             root = None
@@ -532,9 +538,10 @@ def make_handler(cam: dict[str, Any]):
 
 def build_probe_match(cam: dict[str, Any], msg_id: str) -> bytes:
     port = int(cam["port"])
-    mac = cam["mac"]
-    model = cam["model"]
-    nick = cam["nickname"].replace(" ", "%20")
+    mac = xml_escape(cam["mac"])
+    model = xml_escape(cam["model"])
+    nick = xml_escape(cam["nickname"].replace(" ", "%20"))
+    safe_msg_id = xml_escape(msg_id)
     xaddr = f"http://{HOST_IP}:{port}/onvif/device_service"
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -543,7 +550,7 @@ def build_probe_match(cam: dict[str, Any], msg_id: str) -> bytes:
         'xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" '
         'xmlns:dn="http://www.onvif.org/ver10/network/wsdl">'
         f"<s:Header><a:MessageID>urn:uuid:{uuid.uuid4()}</a:MessageID>"
-        f"<a:RelatesTo>{msg_id}</a:RelatesTo>"
+        f"<a:RelatesTo>{safe_msg_id}</a:RelatesTo>"
         "<a:To>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:To>"
         "<a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/ProbeMatches</a:Action></s:Header>"
         "<s:Body><d:ProbeMatches><d:ProbeMatch>"
@@ -616,6 +623,15 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
                 self.wfile.write(body)
                 return
 
+            if path == "/health":
+                body = b'{"status":"ok"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             if path == "/api/status":
                 go2rtc_port = int(GO2RTC_URL.rsplit(":", 1)[-1]) if ":" in GO2RTC_URL else 1984
                 payload = json.dumps(
@@ -626,7 +642,7 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
                         "go2rtc_port": go2rtc_port,
                         "ws_discovery": WS_DISCOVERY_ENABLED,
                         "onvif_user": ONVIF_USER,
-                        "onvif_pass_hint": "configured via ONVIF_PASS" if ONVIF_AUTH_REQUIRED else ONVIF_PASS,
+                        "onvif_pass_hint": "(set via ONVIF_PASS env var)",
                         "cameras": [
                             {
                                 "name": c["name"],
@@ -676,12 +692,18 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
             if path.startswith("/api/ptz/"):
+                if not verify_wsse_or_basic(self.headers, None, ONVIF_USER, ONVIF_PASS):
+                    self.send_error(401, "Unauthorized")
+                    return
                 cam_name = path.removeprefix("/api/ptz/").strip("/")
                 cam = cam_map.get(cam_name)
                 if not cam or not cam.get("ptz"):
                     self.send_error(404, "PTZ camera not found")
                     return
                 length = int(self.headers.get("Content-Length", "0"))
+                if length > MAX_BODY_BYTES:
+                    self.send_error(413, "Payload Too Large")
+                    return
                 raw = self.rfile.read(length) if length else b"{}"
                 try:
                     req_data = json.loads(raw.decode("utf-8"))

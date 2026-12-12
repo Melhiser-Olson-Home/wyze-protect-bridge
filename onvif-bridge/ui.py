@@ -577,6 +577,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       query: '',
     };
 
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
     const toastEl = document.getElementById('toast');
     let toastTimer;
     function toast(msg) {
@@ -665,19 +671,26 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
       grid.innerHTML = cams.map(c => {
         const onvifAddr = `${host}:${c.port}`;
+        const safeName = esc(c.name);
+        const safeNick = esc(c.nickname);
+        const safeModel = esc(c.model);
+        const safeFw = esc(c.fw);
+        const safeMac = esc(c.mac);
+        const safeOnvif = esc(onvifAddr);
+        const safeRtsp = esc(c.rtsp);
         const mediaHtml = state.mode === 'live'
-          ? `<iframe src="http://${host}:${go2rtcPort}/stream.html?src=${encodeURIComponent(c.name)}&mode=webrtc,mse" allow="autoplay; fullscreen" loading="lazy" title="${c.nickname} live stream"></iframe>`
-          : `<img src="/api/snapshot/${encodeURIComponent(c.name)}?t=${ts}" alt="${c.nickname} snapshot" loading="lazy" />`;
+          ? `<iframe src="http://${esc(host)}:${Number(go2rtcPort)}/stream.html?src=${encodeURIComponent(c.name)}&mode=webrtc,mse" allow="autoplay; fullscreen" loading="lazy" title="${safeNick} live stream"></iframe>`
+          : `<img src="/api/snapshot/${encodeURIComponent(c.name)}?t=${ts}" alt="${safeNick} snapshot" loading="lazy" />`;
 
         const ptzHtml = c.ptz ? `
           <div class="ptz-bar">
             <span class="ptz-label">PTZ Control</span>
             <div class="ptz-pad">
-              <button class="ptz-btn" type="button" aria-label="Pan left" onclick="sendPtz('${c.name}', -0.5, 0)">◀</button>
-              <button class="ptz-btn" type="button" aria-label="Tilt up" onclick="sendPtz('${c.name}', 0, 0.5)">▲</button>
-              <button class="ptz-btn" type="button" aria-label="Home position" onclick="sendPtz('${c.name}', 0, 0, true)">⌂</button>
-              <button class="ptz-btn" type="button" aria-label="Tilt down" onclick="sendPtz('${c.name}', 0, -0.5)">▼</button>
-              <button class="ptz-btn" type="button" aria-label="Pan right" onclick="sendPtz('${c.name}', 0.5, 0)">▶</button>
+              <button class="ptz-btn" type="button" aria-label="Pan left" data-ptz-cam="${safeName}" data-pan="-0.5" data-tilt="0">◀</button>
+              <button class="ptz-btn" type="button" aria-label="Tilt up" data-ptz-cam="${safeName}" data-pan="0" data-tilt="0.5">▲</button>
+              <button class="ptz-btn" type="button" aria-label="Home position" data-ptz-cam="${safeName}" data-home="1">⌂</button>
+              <button class="ptz-btn" type="button" aria-label="Tilt down" data-ptz-cam="${safeName}" data-pan="0" data-tilt="-0.5">▼</button>
+              <button class="ptz-btn" type="button" aria-label="Pan right" data-ptz-cam="${safeName}" data-pan="0.5" data-tilt="0">▶</button>
             </div>
           </div>` : '';
 
@@ -686,23 +699,23 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
             <div class="media">
               ${mediaHtml}
               <div class="media-badges">
-                <span class="chip live">● ${c.width}×${c.height}</span>
-                ${c.ptz ? '<span class="chip ptz">PTZ</span>' : `<span class="chip">${c.model}</span>`}
+                <span class="chip live">● ${Number(c.width)}×${Number(c.height)}</span>
+                ${c.ptz ? '<span class="chip ptz">PTZ</span>' : `<span class="chip">${safeModel}</span>`}
               </div>
             </div>
             <div class="card-body">
               <div class="card-head">
                 <div>
-                  <h2 class="cam-title">${c.nickname}</h2>
-                  <div class="cam-meta">${c.model} · FW ${c.fw} · ${c.mac}</div>
+                  <h2 class="cam-title">${safeNick}</h2>
+                  <div class="cam-meta">${safeModel} · FW ${safeFw} · ${safeMac}</div>
                 </div>
               </div>
               <div class="endpoints">
-                <button class="copy-btn" type="button" onclick="copyText('${onvifAddr}', 'ONVIF address')">
-                  <span class="lbl">ONVIF</span><span>${onvifAddr}</span>
+                <button class="copy-btn" type="button" data-copy="${safeOnvif}" data-label="ONVIF address">
+                  <span class="lbl">ONVIF</span><span>${safeOnvif}</span>
                 </button>
-                <button class="copy-btn" type="button" onclick="copyText('${c.rtsp}', 'RTSP URL')">
-                  <span class="lbl">RTSP</span><span>:${state.data.rtsp_port}/${c.name}</span>
+                <button class="copy-btn" type="button" data-copy="${safeRtsp}" data-label="RTSP URL">
+                  <span class="lbl">RTSP</span><span>:${Number(state.data.rtsp_port)}/${safeName}</span>
                 </button>
               </div>
               ${ptzHtml}
@@ -710,6 +723,23 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
           </article>`;
       }).join('');
     }
+
+    document.getElementById('grid').addEventListener('click', e => {
+      const copyBtn = e.target.closest('[data-copy]');
+      if (copyBtn) {
+        copyText(copyBtn.dataset.copy, copyBtn.dataset.label || 'value');
+        return;
+      }
+      const ptzBtn = e.target.closest('[data-ptz-cam]');
+      if (ptzBtn) {
+        sendPtz(
+          ptzBtn.dataset.ptzCam,
+          Number(ptzBtn.dataset.pan || 0),
+          Number(ptzBtn.dataset.tilt || 0),
+          ptzBtn.dataset.home === '1'
+        );
+      }
+    });
 
     async function load() {
       const res = await fetch('/api/status');
@@ -721,7 +751,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       document.getElementById('m-wsd').textContent = state.data.ws_discovery ? 'WS-Discovery ON' : 'WS-Discovery OFF';
       document.getElementById('adopt-creds').textContent = `ONVIF Username: ${state.data.onvif_user}  |  Password: ${state.data.onvif_pass_hint}`;
       document.getElementById('adopt-rows').innerHTML = cams.map(c =>
-        `<tr><td>${c.nickname}</td><td class="mono">${state.data.host_ip}:${c.port}</td><td class="mono">${c.rtsp}</td><td>${c.ptz ? 'Yes' : '—'}</td></tr>`
+        `<tr><td>${esc(c.nickname)}</td><td class="mono">${esc(state.data.host_ip)}:${Number(c.port)}</td><td class="mono">${esc(c.rtsp)}</td><td>${c.ptz ? 'Yes' : '—'}</td></tr>`
       ).join('');
       applyCols(state.cols);
       applyMode(state.mode);
