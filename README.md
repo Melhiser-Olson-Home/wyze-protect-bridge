@@ -6,7 +6,7 @@
   <a href="https://github.com/dmkjr/wyze-protect-bridge/releases/latest"><img src="https://img.shields.io/github/v/release/dmkjr/wyze-protect-bridge?color=2563eb&label=release" alt="Latest Release" /></a>
   <a href="https://github.com/dmkjr/wyze-protect-bridge/actions/workflows/ci.yml"><img src="https://github.com/dmkjr/wyze-protect-bridge/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
   <a href="https://github.com/dmkjr/wyze-protect-bridge/pkgs/container/wyze-protect-bridge"><img src="https://img.shields.io/badge/ghcr.io-multiarch-10b981?logo=docker&logoColor=white" alt="GHCR Multiarch" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748b" alt="MIT License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-64748b" alt="AGPL-3.0 License" /></a>
 </p>
 
 # Wyze Protect Bridge
@@ -132,4 +132,4 @@ We respect your privacy. **Wyze Protect Bridge does not track, log, or transmit 
 - **Original Foundation:** Deepest credit to [`mrlt8/docker-wyze-bridge`](https://github.com/mrlt8/docker-wyze-bridge), who pioneered local Wyze camera bridging and inspired this entire ecosystem. Although the original upstream repository is no longer actively maintained, this project carries the torch forward and is actively maintained for modern Wyze firmwares and UniFi Protect.
 - **Streaming Engine:** Powered by [`IDisposable/docker-wyze-bridge`](https://github.com/IDisposable/docker-wyze-bridge) (Go rewrite) and [`AlexxIT/go2rtc`](https://github.com/AlexxIT/go2rtc).
 - **AI Integration:** Built to pair seamlessly with [`seeARMS/keystone`](https://github.com/seeARMS/keystone) (by Colin Armstrong) for UniFi Protect.
-- **License:** Original code in this repository is free and open-source under the [MIT License](LICENSE).
+- **License:** AGPL-3.0 (see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). v2.0.0+ bundles the pinned AGPL-3.0 wyze-bridge engine + go2rtc so one container replaces the old two-container stack — see [docs/SELF-CONTAINED.md](docs/SELF-CONTAINED.md). Versions ≤ v1.4.0 were MIT.
