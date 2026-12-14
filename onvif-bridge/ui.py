@@ -518,7 +518,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
       <div class="metrics" aria-live="polite">
         <span class="pill ok"><span class="dot"></span><span id="m-count">0 Cameras</span></span>
-        <span class="pill accent" id="m-ptz">0 PTZ</span>
+        <span class="pill accent" id="m-slots">0 / 10 AI Port</span>
+        <span class="pill" id="m-audio">AAC Audio</span>
         <span class="pill" id="m-rtsp">RTSP :8555</span>
         <span class="pill" id="m-wsd">WS-Discovery</span>
       </div>
@@ -534,6 +535,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <input class="search" id="search" type="search" placeholder="Filter cameras by name or model…" aria-label="Filter cameras" />
         <div class="seg" role="group" aria-label="Camera filter">
           <button class="active" data-filter="all" type="button">All</button>
+          <button data-filter="enabled" type="button">In Protect</button>
           <button data-filter="ptz" type="button">PTZ</button>
         </div>
       </div>
@@ -663,6 +665,20 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       }
     }
 
+    async function toggleProtect(cam, nextEnabled) {
+      try {
+        const res = await fetch(`/api/cameras/${encodeURIComponent(cam)}/onvif`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: nextEnabled })
+        });
+        toast(res.ok ? `${cam} ${nextEnabled ? 'exposed to Protect' : 'hidden from Protect'}` : `Toggle failed (${res.status})`);
+        load();
+      } catch {
+        toast('Toggle request failed');
+      }
+    }
+
     function fmtBytes(n) {
       if (!n) return '';
       if (n > 1048576) return ` · ${(n / 1048576).toFixed(1)} MB`;
@@ -675,6 +691,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       if (!state.data) return;
       const cams = state.data.cameras.filter(c => {
         if (state.filter === 'ptz' && !c.ptz) return false;
+        if (state.filter === 'enabled' && !c.enabled) return false;
         if (state.query && !`${c.nickname} ${c.name} ${c.model}`.toLowerCase().includes(state.query)) return false;
         return true;
       });
@@ -737,7 +754,10 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
                   <h2 class="cam-title">${safeNick}</h2>
                   <div class="cam-meta">${safeModel} · FW ${safeFw} · ${safeMac}</div>
                 </div>
-                <button class="ptz-btn" type="button" title="Reset stream" aria-label="Reset stream" data-reset-cam="${safeName}">↻</button>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <button class="btn" style="height:30px; padding:0 9px; font-size:0.72rem; ${c.enabled ? 'border-color:var(--ok); color:var(--ok); background:var(--ok-soft);' : ''}" type="button" data-toggle-cam="${safeName}" data-next-enabled="${c.enabled ? '0' : '1'}">${c.enabled ? 'Protect ON' : 'Protect OFF'}</button>
+                  <button class="ptz-btn" type="button" title="Reset stream" aria-label="Reset stream" data-reset-cam="${safeName}">↻</button>
+                </div>
               </div>
               <div class="endpoints">
                 <button class="copy-btn" type="button" data-copy="${safeOnvif}" data-label="ONVIF address">
@@ -773,6 +793,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       const resetBtn = e.target.closest('[data-reset-cam]');
       if (resetBtn) {
         restartStream(resetBtn.dataset.resetCam);
+        return;
+      }
+      const toggleBtn = e.target.closest('[data-toggle-cam]');
+      if (toggleBtn) {
+        toggleProtect(toggleBtn.dataset.toggleCam, toggleBtn.dataset.nextEnabled === '1');
       }
     });
 
@@ -780,12 +805,14 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       const res = await fetch('/api/status');
       state.data = await res.json();
       const cams = state.data.cameras || [];
+      const enabledCams = cams.filter(c => c.enabled);
       document.getElementById('m-count').textContent = `${cams.length} Camera${cams.length === 1 ? '' : 's'}`;
-      document.getElementById('m-ptz').textContent = `${cams.filter(c => c.ptz).length} PTZ`;
+      document.getElementById('m-slots').textContent = `${enabledCams.length} / 10 AI Port`;
+      document.getElementById('m-audio').textContent = state.data.audio_aac ? 'AAC Audio ON' : 'Video Only';
       document.getElementById('m-rtsp').textContent = `RTSP :${state.data.rtsp_port}`;
       document.getElementById('m-wsd').textContent = state.data.ws_discovery ? 'WS-Discovery ON' : 'WS-Discovery OFF';
       document.getElementById('adopt-creds').textContent = `ONVIF Username: ${state.data.onvif_user}  |  Password: ${state.data.onvif_pass_hint}`;
-      document.getElementById('adopt-rows').innerHTML = cams.map(c =>
+      document.getElementById('adopt-rows').innerHTML = enabledCams.map(c =>
         `<tr><td>${esc(c.nickname)}</td><td class="mono">${esc(state.data.host_ip)}:${Number(c.port)}</td><td class="mono">${esc(c.rtsp)}</td><td>${c.ptz ? 'Yes' : '—'}</td></tr>`
       ).join('');
       applyCols(state.cols);

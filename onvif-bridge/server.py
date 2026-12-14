@@ -23,6 +23,7 @@ from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
 from ptz import PtzController
+from registry import CameraRegistry
 from ui import DASHBOARD_HTML
 from watchdog import StreamWatchdog
 
@@ -33,30 +34,70 @@ GO2RTC_URL = os.getenv("GO2RTC_URL", "http://127.0.0.1:1984").rstrip("/")
 WYZE_BRIDGE_URL = os.getenv("WYZE_BRIDGE_URL", "http://127.0.0.1:5000").rstrip("/")
 GO2RTC_YAML = os.getenv("GO2RTC_YAML", "/wyze-config/go2rtc.yaml")
 STATE_JSON = os.getenv("STATE_JSON", "/wyze-config/wyze-bridge.state.json")
+REGISTRY_FILE = os.getenv("ONVIF_REGISTRY_FILE", "/wyze-config/onvif-registry.json")
 ONVIF_USER = os.getenv("ONVIF_USER", "wyze")
 ONVIF_PASS = os.getenv("ONVIF_PASS", "wyze1234")
 ONVIF_AUTH_REQUIRED = os.getenv("ONVIF_AUTH_REQUIRED", "false").lower() == "true"
 ONVIF_BASE_PORT = int(os.getenv("ONVIF_BASE_PORT", "8001"))
 WS_DISCOVERY_ENABLED = os.getenv("WS_DISCOVERY", "true").lower() != "false"
+PROTECT_AUDIO_AAC = os.getenv("PROTECT_AUDIO_AAC", "true").lower() != "false"
+PROTECT_SUBSTREAM = os.getenv("PROTECT_SUBSTREAM", "false").lower() == "true"
 TELEMETRY_ENABLED = os.getenv("TELEMETRY", "true").lower() != "false"
 TELEMETRY_URL = os.getenv(
     "TELEMETRY_URL",
     "https://wyze-protect-bridge-telemetry.bigdk3.workers.dev/ping",
 ).strip()
 TELEMETRY_ID_FILE = os.getenv("TELEMETRY_ID_FILE", "/wyze-config/.telemetry_id")
-APP_VERSION = os.getenv("APP_VERSION", "1.3.0")
+APP_VERSION = os.getenv("APP_VERSION", "1.4.0")
+
+CAMERA_ALLOWLIST = {
+    c.strip().lower()
+    for c in os.getenv("ONVIF_INCLUDE_CAMERAS", "").split(",")
+    if c.strip()
+}
 
 PTZ_CTRL = PtzController(state_json=STATE_JSON)
 WATCHDOG = StreamWatchdog(
     go2rtc_url=GO2RTC_URL,
     rtsp_port=RTSP_PORT,
     go2rtc_yaml=GO2RTC_YAML,
+    audio_aac=PROTECT_AUDIO_AAC,
+    substream=PROTECT_SUBSTREAM,
 )
-CAMERA_ALLOWLIST = {
-    c.strip().lower()
-    for c in os.getenv("ONVIF_INCLUDE_CAMERAS", "").split(",")
-    if c.strip()
-}
+REGISTRY = CameraRegistry(
+    registry_file=REGISTRY_FILE,
+    base_port=ONVIF_BASE_PORT,
+    allowlist=CAMERA_ALLOWLIST,
+)
+_ACTIVE_LISTENERS: dict[str, ThreadedTCPServer] = {}
+_LISTENER_LOCK = threading.Lock()
+
+
+def get_rtsp_uri(cam_name: str, sub: bool = False) -> str:
+    """Return the UniFi Protect RTSP URI for a camera (AAC-transcoded by default)."""
+    if sub and PROTECT_SUBSTREAM:
+        return f"rtsp://{HOST_IP}:{RTSP_PORT}/{cam_name}_sub"
+    if PROTECT_AUDIO_AAC:
+        return f"rtsp://{HOST_IP}:{RTSP_PORT}/{cam_name}_protect"
+    return f"rtsp://{HOST_IP}:{RTSP_PORT}/{cam_name}?video=h264"
+
+
+def get_combined_health(cam_name: str) -> dict[str, Any]:
+    """Merge base stream health with <cam>_protect derived stream health."""
+    base = WATCHDOG.get_metrics(cam_name)
+    if not PROTECT_AUDIO_AAC:
+        return base
+    derived = WATCHDOG.get_metrics(f"{cam_name}_protect")
+    merged = dict(base)
+    merged["protect_connected"] = bool(
+        base.get("protect_connected") or derived.get("protect_connected")
+    )
+    merged["consumers"] = max(
+        int(base.get("consumers") or 0), int(derived.get("consumers") or 0)
+    )
+    if merged.get("state") == "idle" and derived.get("state") not in (None, "idle"):
+        merged["state"] = derived["state"]
+    return merged
 
 MAX_BODY_BYTES = 64 * 1024
 
@@ -285,9 +326,33 @@ def build_soap_response(
     h = int(cam.get("height", 1080))
     ptz = bool(cam.get("ptz", False))
     base_url = f"http://{HOST_IP}:{port}"
-    rtsp_url = f"rtsp://{HOST_IP}:{RTSP_PORT}/{name}?video=h264"
     snap_url = f"{base_url}/snapshot"
     now = datetime.now(timezone.utc)
+
+    req_profile = ""
+    if root is not None:
+        req_profile = (
+            root.findtext(".//{http://www.onvif.org/ver10/media/wsdl}ProfileToken")
+            or root.findtext(".//ProfileToken")
+            or ""
+        )
+    is_sub = PROTECT_SUBSTREAM and req_profile.endswith("_sub")
+    rtsp_url = get_rtsp_uri(name, sub=is_sub)
+
+    audio_cfg = (
+        f'<tt:AudioSourceConfiguration token="ASC_{name}">'
+        "<tt:Name>AudioSourceConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+        f"<tt:SourceToken>AS_{name}</tt:SourceToken>"
+        "</tt:AudioSourceConfiguration>"
+        f'<tt:AudioEncoderConfiguration token="AEC_{name}">'
+        "<tt:Name>AAC</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>AAC</tt:Encoding>"
+        "<tt:Bitrate>16</tt:Bitrate><tt:SampleRate>8</tt:SampleRate>"
+        "<tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port><tt:TTL>1</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast>"
+        "<tt:SessionTimeout>PT60S</tt:SessionTimeout>"
+        "</tt:AudioEncoderConfiguration>"
+        if PROTECT_AUDIO_AAC
+        else ""
+    )
 
     ptz_cap = (
         f"<tt:PTZ><tt:XAddr>{base_url}/onvif/ptz_service</tt:XAddr></tt:PTZ>"
@@ -328,6 +393,26 @@ def build_soap_response(
         "<tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port><tt:TTL>1</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast>"
         "<tt:SessionTimeout>PT60S</tt:SessionTimeout>"
         "</tt:VideoEncoderConfiguration>"
+        f"{audio_cfg}"
+        f"{ptz_cfg}"
+    )
+    sub_profile_xml = (
+        f"<tt:Name>{nickname} (Sub)</tt:Name>"
+        f'<tt:VideoSourceConfiguration token="VSC_{name}">'
+        f"<tt:Name>VideoSourceConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+        f"<tt:SourceToken>VS_{name}</tt:SourceToken>"
+        f'<tt:Bounds x="0" y="0" width="{w}" height="{h}"/>'
+        "</tt:VideoSourceConfiguration>"
+        f'<tt:VideoEncoderConfiguration token="VEC_{name}_sub">'
+        "<tt:Name>H264_Sub</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>H264</tt:Encoding>"
+        "<tt:Resolution><tt:Width>640</tt:Width><tt:Height>360</tt:Height></tt:Resolution>"
+        "<tt:Quality>3</tt:Quality>"
+        "<tt:RateControl><tt:FrameRateLimit>15</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>512</tt:BitrateLimit></tt:RateControl>"
+        "<tt:H264><tt:GovLength>30</tt:GovLength><tt:H264Profile>Baseline</tt:H264Profile></tt:H264>"
+        "<tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port><tt:TTL>1</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast>"
+        "<tt:SessionTimeout>PT60S</tt:SessionTimeout>"
+        "</tt:VideoEncoderConfiguration>"
+        f"{audio_cfg}"
         f"{ptz_cfg}"
     )
 
@@ -387,8 +472,19 @@ def build_soap_response(
             "</tds:GetScopesResponse>"
         )
     if action == "GetProfiles":
-        return f'<trt:GetProfilesResponse><trt:Profiles token="Profile_{name}" fixed="true">{profile_xml}</trt:Profiles></trt:GetProfilesResponse>'
+        sub_el = (
+            f'<trt:Profiles token="Profile_{name}_sub" fixed="true">{sub_profile_xml}</trt:Profiles>'
+            if PROTECT_SUBSTREAM
+            else ""
+        )
+        return (
+            f'<trt:GetProfilesResponse>'
+            f'<trt:Profiles token="Profile_{name}" fixed="true">{profile_xml}</trt:Profiles>'
+            f"{sub_el}</trt:GetProfilesResponse>"
+        )
     if action == "GetProfile":
+        if is_sub:
+            return f'<trt:GetProfileResponse><trt:Profile token="Profile_{name}_sub" fixed="true">{sub_profile_xml}</trt:Profile></trt:GetProfileResponse>'
         return f'<trt:GetProfileResponse><trt:Profile token="Profile_{name}" fixed="true">{profile_xml}</trt:Profile></trt:GetProfileResponse>'
     if action == "GetStreamUri":
         return (
@@ -535,7 +631,6 @@ def make_handler(cam: dict[str, Any]):
     mac_fmt = format_mac(cam["mac"])
     port = int(cam["port"])
     ptz = bool(cam.get("ptz", False))
-    rtsp_url = f"rtsp://{HOST_IP}:{RTSP_PORT}/{name}?video=h264"
 
     class OnvifHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -563,7 +658,7 @@ def make_handler(cam: dict[str, Any]):
                     "camera": name,
                     "nickname": nickname,
                     "mac": mac_fmt,
-                    "rtsp": rtsp_url,
+                    "rtsp": get_rtsp_uri(name),
                     "ptz": ptz,
                 }
             ).encode("utf-8")
@@ -632,7 +727,7 @@ def build_probe_match(cam: dict[str, Any], msg_id: str) -> bytes:
     ).encode("utf-8")
 
 
-def ws_discovery_loop(cameras: list[dict[str, Any]]) -> None:
+def ws_discovery_loop(cameras: list[dict[str, Any]] | None = None) -> None:
     """Respond to ONVIF WS-Discovery probes on 239.255.255.250:3702."""
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
@@ -663,7 +758,8 @@ def ws_discovery_loop(cameras: list[dict[str, Any]]) -> None:
                 pass
             if not msg_id:
                 continue
-            for cam in cameras:
+            active_cams = REGISTRY.enabled_cameras() if cameras is None else cameras
+            for cam in active_cams:
                 sock.sendto(build_probe_match(cam, msg_id), addr)
         except Exception as ex:
             print(f"[ws-discovery] error: {ex}", flush=True)
@@ -674,8 +770,71 @@ class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 
-def make_dashboard_handler(cameras: list[dict[str, Any]]):
-    cam_map = {c["name"]: c for c in cameras}
+def start_onvif_listener(cam: dict[str, Any]) -> bool:
+    """Start an ONVIF HTTP server for a camera if not already running."""
+    name = cam["name"]
+    port = int(cam["port"])
+    with _LISTENER_LOCK:
+        if name in _ACTIVE_LISTENERS:
+            return False
+        try:
+            srv = ThreadedTCPServer(("0.0.0.0", port), make_handler(cam))
+        except OSError as ex:
+            print(f"[onvif] Failed to bind {name} on :{port}: {ex}", flush=True)
+            return False
+        _ACTIVE_LISTENERS[name] = srv
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print(
+        f"[onvif] Serving {cam['nickname']} ({name}) on {HOST_IP}:{port} (PTZ={cam.get('ptz', False)}, AAC={PROTECT_AUDIO_AAC})",
+        flush=True,
+    )
+    return True
+
+
+def stop_onvif_listener(cam_name: str) -> bool:
+    """Stop and unbind an active ONVIF HTTP server for a camera."""
+    with _LISTENER_LOCK:
+        srv = _ACTIVE_LISTENERS.pop(cam_name, None)
+    if srv is None:
+        return False
+    try:
+        srv.shutdown()
+        srv.server_close()
+    except Exception:
+        pass
+    print(f"[onvif] Stopped ONVIF listener for {cam_name}", flush=True)
+    return True
+
+
+def camera_sync_loop(interval: float = 60.0) -> None:
+    """Periodically sync new cameras from wyze-bridge and start listeners for newly enabled ones."""
+    while True:
+        time.sleep(interval)
+        try:
+            newly_enabled = REGISTRY.sync_from_wyze_bridge(WYZE_BRIDGE_URL)
+            for cam in newly_enabled:
+                start_onvif_listener(cam)
+            if newly_enabled:
+                WATCHDOG.ensure_protect_streams([c["name"] for c in newly_enabled])
+        except Exception as ex:
+            print(f"[sync] wyze-bridge sync error: {ex}", flush=True)
+
+
+def make_dashboard_handler(cameras: list[dict[str, Any]] | None = None):
+    def _current_cameras() -> list[dict[str, Any]]:
+        reg_cams = REGISTRY.all_cameras()
+        if reg_cams:
+            return reg_cams
+        return list(cameras or [])
+
+    def _find_cam(cam_name: str) -> dict[str, Any] | None:
+        cam = REGISTRY.get(cam_name)
+        if cam:
+            return cam
+        for c in cameras or []:
+            if c.get("name") == cam_name:
+                return c
+        return None
 
     class DashboardHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -703,13 +862,17 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
 
             if path == "/api/status":
                 go2rtc_port = int(GO2RTC_URL.rsplit(":", 1)[-1]) if ":" in GO2RTC_URL else 1984
+                cur_cams = _current_cameras()
                 payload = json.dumps(
                     {
                         "status": "ok",
+                        "version": APP_VERSION,
                         "host_ip": HOST_IP,
                         "rtsp_port": RTSP_PORT,
                         "go2rtc_port": go2rtc_port,
                         "ws_discovery": WS_DISCOVERY_ENABLED,
+                        "audio_aac": PROTECT_AUDIO_AAC,
+                        "substream": PROTECT_SUBSTREAM,
                         "onvif_user": ONVIF_USER,
                         "onvif_pass_hint": "(set via ONVIF_PASS env var)",
                         "cameras": [
@@ -723,11 +886,12 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
                                 "width": int(c.get("width", 1920)),
                                 "height": int(c.get("height", 1080)),
                                 "ptz": bool(c.get("ptz", False)),
+                                "enabled": bool(c.get("enabled", True)),
                                 "presets": PTZ_CTRL.get_presets(c["name"]) if c.get("ptz") else [],
-                                "health": WATCHDOG.get_metrics(c["name"]),
-                                "rtsp": f"rtsp://{HOST_IP}:{RTSP_PORT}/{c['name']}?video=h264",
+                                "health": get_combined_health(c["name"]),
+                                "rtsp": get_rtsp_uri(c["name"]),
                             }
-                            for c in cameras
+                            for c in cur_cams
                         ],
                     }
                 ).encode("utf-8")
@@ -740,7 +904,7 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
 
             if path.startswith("/api/snapshot/"):
                 cam_name = path.removeprefix("/api/snapshot/").strip("/")
-                if cam_name not in cam_map:
+                if not _find_cam(cam_name):
                     self.send_error(404, "Unknown camera")
                     return
                 try:
@@ -767,7 +931,7 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
                     self.send_error(401, "Unauthorized")
                     return
                 cam_name = path.removeprefix("/api/ptz/").strip("/")
-                cam = cam_map.get(cam_name)
+                cam = _find_cam(cam_name)
                 if not cam or not cam.get("ptz"):
                     self.send_error(404, "PTZ camera not found")
                     return
@@ -804,12 +968,45 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
                     self.send_error(401, "Unauthorized")
                     return
                 cam_name = path.removeprefix("/api/restart-stream/").strip("/")
-                if cam_name not in cam_map:
+                if not _find_cam(cam_name):
                     self.send_error(404, "Unknown camera")
                     return
                 res = WATCHDOG.reset_stream(cam_name)
                 body = json.dumps(res).encode("utf-8")
                 self.send_response(200 if res.get("ok") else 502)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if path.startswith("/api/cameras/") and path.endswith("/onvif"):
+                if not verify_wsse_or_basic(self.headers, None, ONVIF_USER, ONVIF_PASS):
+                    self.send_error(401, "Unauthorized")
+                    return
+                cam_name = path.removeprefix("/api/cameras/").removesuffix("/onvif").strip("/")
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > MAX_BODY_BYTES:
+                    self.send_error(413, "Payload Too Large")
+                    return
+                raw = self.rfile.read(length) if length else b"{}"
+                try:
+                    req_data = json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    self.send_error(400, "Invalid JSON")
+                    return
+                enabled = bool(req_data.get("enabled", True))
+                updated = REGISTRY.set_enabled(cam_name, enabled)
+                if not updated:
+                    self.send_error(404, "Unknown camera")
+                    return
+                if enabled:
+                    start_onvif_listener(updated)
+                    WATCHDOG.ensure_protect_streams([cam_name])
+                else:
+                    stop_onvif_listener(cam_name)
+                body = json.dumps({"ok": True, "camera": updated}).encode("utf-8")
+                self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -867,31 +1064,65 @@ def telemetry_loop(camera_count: int) -> None:
 
 
 def main() -> None:
-    threading.Thread(target=WATCHDOG.run_forever, daemon=True).start()
-    cameras = load_cameras_from_config()
-    if not cameras:
+    # Seed explicit static cameras (if configured) to preserve exact port assignments,
+    # then merge the full camera fleet from wyze-bridge so every camera is visible in the UI.
+    raw_env = os.getenv("ONVIF_CAMERAS", "").strip()
+    cfg_file = os.getenv("ONVIF_CAMERAS_FILE", "/config/cameras.json")
+    static_cams: list[dict[str, Any]] = []
+    if raw_env:
+        static_cams = json.loads(raw_env)
+    elif os.path.isfile(cfg_file):
+        with open(cfg_file, "r", encoding="utf-8") as f:
+            static_cams = json.load(f)
+
+    if static_cams:
+        REGISTRY.seed_static(static_cams)
+        # If static cameras were provided without an explicit allowlist, keep newly discovered
+        # wyze-bridge cameras OFF by default so they don't flood UniFi Protect unexpectedly.
+        if not REGISTRY.allowlist:
+            REGISTRY.allowlist = {c["name"].lower() for c in static_cams if c.get("name")}
+
+    for attempt in range(1, 13):
+        try:
+            REGISTRY.sync_from_wyze_bridge(WYZE_BRIDGE_URL)
+            break
+        except Exception as ex:
+            if static_cams:
+                print(f"[sync] wyze-bridge not ready yet ({ex}); continuing with static cameras", flush=True)
+                break
+            print(
+                f"[discover] Waiting for wyze-bridge at {WYZE_BRIDGE_URL} ({attempt}/12): {ex}",
+                flush=True,
+            )
+            time.sleep(3)
+
+    all_cams = REGISTRY.all_cameras()
+    if not all_cams:
         print("[onvif] No cameras configured or discovered; exiting.", flush=True)
         return
 
+    threading.Thread(
+        target=WATCHDOG.run_forever,
+        args=(lambda: [c["name"] for c in REGISTRY.enabled_cameras()],),
+        daemon=True,
+    ).start()
+    threading.Thread(target=camera_sync_loop, daemon=True).start()
+
     if TELEMETRY_ENABLED and TELEMETRY_URL:
-        threading.Thread(target=telemetry_loop, args=(len(cameras),), daemon=True).start()
+        threading.Thread(target=telemetry_loop, args=(len(all_cams),), daemon=True).start()
 
     if WS_DISCOVERY_ENABLED:
-        threading.Thread(target=ws_discovery_loop, args=(cameras,), daemon=True).start()
+        threading.Thread(target=ws_discovery_loop, daemon=True).start()
 
     if DASHBOARD_PORT > 0:
-        ui_srv = ThreadedTCPServer(("0.0.0.0", DASHBOARD_PORT), make_dashboard_handler(cameras))
+        ui_srv = ThreadedTCPServer(("0.0.0.0", DASHBOARD_PORT), make_dashboard_handler())
         threading.Thread(target=ui_srv.serve_forever, daemon=True).start()
         print(f"[ui] Dashboard listening on http://{HOST_IP}:{DASHBOARD_PORT}", flush=True)
 
-    for cam in cameras:
-        port = int(cam["port"])
-        srv = ThreadedTCPServer(("0.0.0.0", port), make_handler(cam))
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        print(
-            f"[onvif] Serving {cam['nickname']} ({cam['name']}) on {HOST_IP}:{port} (PTZ={cam.get('ptz', False)})",
-            flush=True,
-        )
+    enabled_cams = REGISTRY.enabled_cameras()
+    WATCHDOG.ensure_protect_streams([c["name"] for c in enabled_cams])
+    for cam in enabled_cams:
+        start_onvif_listener(cam)
 
     while True:
         time.sleep(60)

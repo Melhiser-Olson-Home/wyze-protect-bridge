@@ -22,12 +22,17 @@ class StreamWatchdog:
         go2rtc_yaml: str = "/wyze-config/go2rtc.yaml",
         check_interval: float = 30.0,
         stall_checks: int = 2,
+        audio_aac: bool = True,
+        substream: bool = False,
     ) -> None:
         self.go2rtc_url = go2rtc_url.rstrip("/")
         self.rtsp_port = rtsp_port
         self.go2rtc_yaml = go2rtc_yaml
         self.check_interval = check_interval
         self.stall_checks = stall_checks
+        self.audio_aac = audio_aac
+        self.substream = substream
+        self._registered_derived: set[str] = set()
 
         self._lock = threading.Lock()
         self._metrics: dict[str, dict[str, Any]] = {}
@@ -179,18 +184,49 @@ class StreamWatchdog:
 
         return to_reset
 
-    def poll_once(self) -> None:
+    def ensure_protect_streams(self, cam_names: list[str], existing_streams: dict[str, Any] | None = None) -> None:
+        """Ensure <cam>_protect (H264 copy + AAC audio) and optional <cam>_sub exist in go2rtc."""
+        existing = existing_streams or {}
+        for cam_name in cam_names:
+            if self.audio_aac:
+                target = f"{cam_name}_protect"
+                if target not in existing:
+                    src = f"ffmpeg:{cam_name}#video=copy#audio=aac"
+                    self._put_stream(target, src)
+            if self.substream:
+                sub_target = f"{cam_name}_sub"
+                if sub_target not in existing:
+                    src = f"ffmpeg:{cam_name}#video=h264#width=640" + ("#audio=aac" if self.audio_aac else "")
+                    self._put_stream(sub_target, src)
+
+    def _put_stream(self, name: str, src: str) -> None:
+        try:
+            url = (
+                f"{self.go2rtc_url}/api/streams"
+                f"?name={urllib.parse.quote(name)}"
+                f"&src={urllib.parse.quote(src, safe='')}"
+            )
+            req = urllib.request.Request(url, method="PUT")
+            urllib.request.urlopen(req, timeout=5).read()
+            self._registered_derived.add(name)
+        except Exception as ex:
+            print(f"[watchdog] Failed to register derived stream '{name}': {ex}", flush=True)
+
+    def poll_once(self, enabled_cams: list[str] | None = None) -> None:
         self.ensure_rtsp_port_once()
         try:
             with urllib.request.urlopen(f"{self.go2rtc_url}/api/streams", timeout=5) as r:
                 streams = json.loads(r.read().decode("utf-8"))
             if isinstance(streams, dict):
+                if enabled_cams:
+                    self.ensure_protect_streams(enabled_cams, streams)
                 for cam_name in self.inspect_streams_payload(streams):
                     self.reset_stream(cam_name)
         except Exception:
             pass
 
-    def run_forever(self) -> None:
+    def run_forever(self, get_enabled_cams: Any = None) -> None:
         while True:
-            self.poll_once()
+            cams = get_enabled_cams() if callable(get_enabled_cams) else None
+            self.poll_once(cams)
             time.sleep(self.check_interval)
