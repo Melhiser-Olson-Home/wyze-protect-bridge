@@ -5,6 +5,31 @@ All notable changes to **Wyze Protect Bridge** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-14
+
+### Changed
+- **Self-contained container (no upstream dependency):** the image now bundles the
+  pinned wyze-bridge Go streaming engine (`37c7a60e…`, the production-proven
+  `4.6.0-edge.20261102` revision), go2rtc v1.9.14, and gwell-proxy alongside the
+  Python ONVIF layer. One container replaces the old two-container stack.
+- **Relicensed MIT → AGPL-3.0** (combined work with the bundled AGPL engine;
+  original code relicensed by its copyright holder). See THIRD_PARTY_NOTICES.md.
+- New root `Dockerfile` (self-contained, multi-stage, pinned engine refs in
+  `engine/UPSTREAM.md`); `onvif-bridge/Dockerfile` remains as the ONVIF-only
+  variant for users who run the engine separately.
+- New `docker/entrypoint.sh` supervisor: starts the engine (which manages its own
+  go2rtc), waits for its API, then starts the ONVIF layer; either process
+  exiting stops the container for a clean restart-policy recovery.
+- New `docker-compose.selfcontained.yml` for single-container deploys.
+
+### Fixed
+- ONVIF discovery retries on engine 200-with-empty-list responses (cold-start
+  race where the engine answers before Wyze cloud discovery finishes): 30×3s grace.
+
+### Deprecated
+- Two-container deployment (separate `wyze-bridge` + `wyze-protect-bridge`) —
+  still supported via the ONVIF-only image until v3.
+
 ## [1.6.0] - 2026-12-14
 
 ### Added

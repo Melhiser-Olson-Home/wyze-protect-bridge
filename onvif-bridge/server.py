@@ -229,8 +229,10 @@ def load_cameras_from_config() -> list[dict[str, Any]]:
         with open(cfg_file, "r", encoding="utf-8") as f:
             return json.load(f)
 
-    # Auto-discover from wyze-bridge /api/cameras
-    for attempt in range(1, 13):
+    # Auto-discover from wyze-bridge /api/cameras. The engine answers 200 with
+    # an empty list while its own Wyze cloud discovery is still running, so an
+    # empty result must also be retried (not just connection errors).
+    for attempt in range(1, 31):
         try:
             with urllib.request.urlopen(f"{WYZE_BRIDGE_URL}/api/cameras", timeout=5) as r:
                 raw_cams = json.loads(r.read().decode("utf-8"))
@@ -260,12 +262,17 @@ def load_cameras_from_config() -> list[dict[str, Any]]:
                 port += 1
             if cams:
                 return cams
-        except Exception as ex:
             print(
-                f"[discover] Waiting for wyze-bridge at {WYZE_BRIDGE_URL} ({attempt}/12): {ex}",
+                f"[discover] Engine reachable but 0 cameras yet ({attempt}/30); "
+                "Wyze discovery may still be running",
                 flush=True,
             )
-            time.sleep(3)
+        except Exception as ex:
+            print(
+                f"[discover] Waiting for wyze-bridge at {WYZE_BRIDGE_URL} ({attempt}/30): {ex}",
+                flush=True,
+            )
+        time.sleep(3)
     return []
 
 
@@ -1269,19 +1276,24 @@ def main() -> None:
         REGISTRY.register_external(ext_cams)
         WATCHDOG.ensure_external_streams(ext_cams)
 
-    for attempt in range(1, 13):
+    for attempt in range(1, 31):
         try:
             REGISTRY.sync_from_wyze_bridge(WYZE_BRIDGE_URL)
-            break
+            if REGISTRY.all_cameras() or static_cams:
+                break
+            print(
+                f"[sync] Engine reachable but 0 cameras synced yet ({attempt}/30)",
+                flush=True,
+            )
         except Exception as ex:
             if static_cams or ext_cams:
                 print(f"[sync] wyze-bridge not ready yet ({ex}); continuing with configured cameras", flush=True)
                 break
             print(
-                f"[discover] Waiting for wyze-bridge at {WYZE_BRIDGE_URL} ({attempt}/12): {ex}",
+                f"[discover] Waiting for wyze-bridge at {WYZE_BRIDGE_URL} ({attempt}/30): {ex}",
                 flush=True,
             )
-            time.sleep(3)
+        time.sleep(3)
 
     all_cams = REGISTRY.all_cameras()
     if not all_cams:
