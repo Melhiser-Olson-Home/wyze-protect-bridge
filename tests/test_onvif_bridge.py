@@ -129,5 +129,61 @@ class TestTelemetryPrivacy(unittest.TestCase):
         self.assertNotIn("email", payload)
 
 
+class TestPtzAndWatchdog(unittest.TestCase):
+    def test_onvif_ptz_config_options_and_presets(self):
+        import tempfile
+
+        from ptz import PtzController
+
+        with tempfile.TemporaryDirectory() as td:
+            ctrl = PtzController(
+                state_json=f"{td}/state.json",
+                presets_json=f"{td}/presets.json",
+                min_interval=5.0,
+            )
+            with patch.object(server, "PTZ_CTRL", ctrl):
+                opts = server.build_soap_response(SAMPLE_CAM, "GetConfigurationOptions")
+                doc = ET.fromstring(server.soap_wrap(opts))
+                self.assertIsNotNone(
+                    doc.find(".//{http://www.onvif.org/ver10/schema}ContinuousPanTiltVelocitySpace")
+                )
+
+                tok = ctrl.set_preset("dayroom_cam", name="Doorway")
+                self.assertEqual(tok, "1")
+                presets_xml = server.build_soap_response(SAMPLE_CAM, "GetPresets")
+                self.assertIn("Doorway", presets_xml)
+                self.assertTrue(ctrl.remove_preset("dayroom_cam", tok))
+
+            # Rate-limit debounce check
+            with patch.object(ctrl, "_dispatch_wyze_cloud", return_value={"ok": True}) as mock_send:
+                r1 = ctrl.move("dayroom_cam", "AA11BB22CC33", "HL_PAN3", pan=0.5)
+                r2 = ctrl.move("dayroom_cam", "AA11BB22CC33", "HL_PAN3", pan=0.5)
+                self.assertTrue(r1["ok"])
+                self.assertTrue(r2.get("debounced"))
+                self.assertEqual(mock_send.call_count, 1)
+
+    def test_watchdog_detects_stalled_webrtc_and_protect_consumer(self):
+        from watchdog import StreamWatchdog
+
+        wd = StreamWatchdog("http://127.0.0.1:1984", stall_checks=2)
+        stalled_payload = {
+            "dayroom_cam": {
+                "producers": [
+                    {"format_name": "webrtc/wyze", "bytes_recv": 0, "url": "wss://example"}
+                ],
+                "consumers": [
+                    {"format_name": "rtsp", "user_agent": "Media Server (www.ui.com)"}
+                ],
+            }
+        }
+        # First check: stall count = 1 (not yet reset)
+        self.assertEqual(wd.inspect_streams_payload(stalled_payload, now=100.0), [])
+        # Second consecutive check with 0 bytes: triggers reset
+        self.assertEqual(wd.inspect_streams_payload(stalled_payload, now=130.0), ["dayroom_cam"])
+        metrics = wd.get_metrics("dayroom_cam")
+        self.assertTrue(metrics["stalled"])
+        self.assertTrue(metrics["protect_connected"])
+
+
 if __name__ == "__main__":
     unittest.main()

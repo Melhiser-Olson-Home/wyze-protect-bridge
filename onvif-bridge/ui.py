@@ -332,6 +332,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     .chip.live { color: #34d399; }
     .chip.ptz { color: #93c5fd; }
+    .chip.warn { color: #fbbf24; }
+    .chip.protect { color: #60a5fa; }
 
     .card-body {
       padding: 14px 16px 15px;
@@ -638,17 +640,34 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     document.getElementById('btn-adopt').addEventListener('click', () => modal.showModal());
     document.getElementById('btn-close-modal').addEventListener('click', () => modal.close());
 
-    async function sendPtz(cam, pan, tilt, home = false) {
+    async function sendPtz(cam, pan, tilt, home = false, preset = '') {
       try {
         const res = await fetch(`/api/ptz/${encodeURIComponent(cam)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pan, tilt, home })
+          body: JSON.stringify({ pan, tilt, home, preset })
         });
         toast(res.ok ? `PTZ sent to ${cam}` : `PTZ error (${res.status})`);
       } catch {
         toast('PTZ request failed');
       }
+    }
+
+    async function restartStream(cam) {
+      try {
+        const res = await fetch(`/api/restart-stream/${encodeURIComponent(cam)}`, { method: 'POST' });
+        toast(res.ok ? `Resetting stream for ${cam}…` : `Reset failed (${res.status})`);
+        setTimeout(load, 2500);
+      } catch {
+        toast('Reset request failed');
+      }
+    }
+
+    function fmtBytes(n) {
+      if (!n) return '';
+      if (n > 1048576) return ` · ${(n / 1048576).toFixed(1)} MB`;
+      if (n > 1024) return ` · ${(n / 1024).toFixed(0)} KB`;
+      return ` · ${n} B`;
     }
 
     function render() {
@@ -682,15 +701,24 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
           ? `<iframe src="http://${esc(host)}:${Number(go2rtcPort)}/stream.html?src=${encodeURIComponent(c.name)}&mode=webrtc,mse" allow="autoplay; fullscreen" loading="lazy" title="${safeNick} live stream"></iframe>`
           : `<img src="/api/snapshot/${encodeURIComponent(c.name)}?t=${ts}" alt="${safeNick} snapshot" loading="lazy" />`;
 
+        const h = c.health || {};
+        const statusChip = h.stalled
+          ? `<span class="chip warn">▲ Stalled</span>`
+          : h.protect_connected
+            ? `<span class="chip protect">● Protect${fmtBytes(h.bytes_recv)}</span>`
+            : `<span class="chip live">● ${Number(c.width)}×${Number(c.height)}${fmtBytes(h.bytes_recv)}</span>`;
+
         const ptzHtml = c.ptz ? `
           <div class="ptz-bar">
-            <span class="ptz-label">PTZ Control</span>
+            <span class="ptz-label">PTZ</span>
             <div class="ptz-pad">
               <button class="ptz-btn" type="button" aria-label="Pan left" data-ptz-cam="${safeName}" data-pan="-0.5" data-tilt="0">◀</button>
               <button class="ptz-btn" type="button" aria-label="Tilt up" data-ptz-cam="${safeName}" data-pan="0" data-tilt="0.5">▲</button>
               <button class="ptz-btn" type="button" aria-label="Home position" data-ptz-cam="${safeName}" data-home="1">⌂</button>
               <button class="ptz-btn" type="button" aria-label="Tilt down" data-ptz-cam="${safeName}" data-pan="0" data-tilt="-0.5">▼</button>
               <button class="ptz-btn" type="button" aria-label="Pan right" data-ptz-cam="${safeName}" data-pan="0.5" data-tilt="0">▶</button>
+              <button class="ptz-btn" type="button" title="Preset 1" data-ptz-cam="${safeName}" data-preset="1">1</button>
+              <button class="ptz-btn" type="button" title="Preset 2" data-ptz-cam="${safeName}" data-preset="2">2</button>
             </div>
           </div>` : '';
 
@@ -699,7 +727,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
             <div class="media">
               ${mediaHtml}
               <div class="media-badges">
-                <span class="chip live">● ${Number(c.width)}×${Number(c.height)}</span>
+                ${statusChip}
                 ${c.ptz ? '<span class="chip ptz">PTZ</span>' : `<span class="chip">${safeModel}</span>`}
               </div>
             </div>
@@ -709,6 +737,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
                   <h2 class="cam-title">${safeNick}</h2>
                   <div class="cam-meta">${safeModel} · FW ${safeFw} · ${safeMac}</div>
                 </div>
+                <button class="ptz-btn" type="button" title="Reset stream" aria-label="Reset stream" data-reset-cam="${safeName}">↻</button>
               </div>
               <div class="endpoints">
                 <button class="copy-btn" type="button" data-copy="${safeOnvif}" data-label="ONVIF address">
@@ -736,8 +765,14 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
           ptzBtn.dataset.ptzCam,
           Number(ptzBtn.dataset.pan || 0),
           Number(ptzBtn.dataset.tilt || 0),
-          ptzBtn.dataset.home === '1'
+          ptzBtn.dataset.home === '1',
+          ptzBtn.dataset.preset || ''
         );
+        return;
+      }
+      const resetBtn = e.target.closest('[data-reset-cam]');
+      if (resetBtn) {
+        restartStream(resetBtn.dataset.resetCam);
       }
     });
 

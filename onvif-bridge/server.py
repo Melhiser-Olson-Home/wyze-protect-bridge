@@ -22,7 +22,9 @@ from datetime import datetime, timezone
 from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
+from ptz import PtzController
 from ui import DASHBOARD_HTML
+from watchdog import StreamWatchdog
 
 HOST_IP = os.getenv("HOST_IP", "127.0.0.1")
 RTSP_PORT = int(os.getenv("RTSP_PORT", "8555"))
@@ -42,7 +44,14 @@ TELEMETRY_URL = os.getenv(
     "https://wyze-protect-bridge-telemetry.bigdk3.workers.dev/ping",
 ).strip()
 TELEMETRY_ID_FILE = os.getenv("TELEMETRY_ID_FILE", "/wyze-config/.telemetry_id")
-APP_VERSION = os.getenv("APP_VERSION", "1.2.0")
+APP_VERSION = os.getenv("APP_VERSION", "1.3.0")
+
+PTZ_CTRL = PtzController(state_json=STATE_JSON)
+WATCHDOG = StreamWatchdog(
+    go2rtc_url=GO2RTC_URL,
+    rtsp_port=RTSP_PORT,
+    go2rtc_yaml=GO2RTC_YAML,
+)
 CAMERA_ALLOWLIST = {
     c.strip().lower()
     for c in os.getenv("ONVIF_INCLUDE_CAMERAS", "").split(",")
@@ -435,15 +444,33 @@ def build_soap_response(
         )
     if action in ("GetConfigurations", "GetConfiguration") and ptz:
         return f"<tptz:{action}Response>{ptz_cfg}</tptz:{action}Response>"
+    if action == "GetConfigurationOptions" and ptz:
+        return (
+            "<tptz:GetConfigurationOptionsResponse><tptz:PTZConfigurationOptions>"
+            "<tt:Spaces>"
+            "<tt:ContinuousPanTiltVelocitySpace><tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</tt:URI>"
+            "<tt:XRange><tt:Min>-1.0</tt:Min><tt:Max>1.0</tt:Max></tt:XRange>"
+            "<tt:YRange><tt:Min>-1.0</tt:Min><tt:Max>1.0</tt:Max></tt:YRange></tt:ContinuousPanTiltVelocitySpace>"
+            "<tt:RelativePanTiltTranslationSpace><tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/TranslationGenericSpace</tt:URI>"
+            "<tt:XRange><tt:Min>-1.0</tt:Min><tt:Max>1.0</tt:Max></tt:XRange>"
+            "<tt:YRange><tt:Min>-1.0</tt:Min><tt:Max>1.0</tt:Max></tt:YRange></tt:RelativePanTiltTranslationSpace>"
+            "<tt:AbsolutePanTiltPositionSpace><tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace</tt:URI>"
+            "<tt:XRange><tt:Min>-1.0</tt:Min><tt:Max>1.0</tt:Max></tt:XRange>"
+            "<tt:YRange><tt:Min>-1.0</tt:Min><tt:Max>1.0</tt:Max></tt:YRange></tt:AbsolutePanTiltPositionSpace>"
+            "</tt:Spaces>"
+            "<tt:PTZTimeout><tt:Min>PT1S</tt:Min><tt:Max>PT10S</tt:Max></tt:PTZTimeout>"
+            "</tptz:PTZConfigurationOptions></tptz:GetConfigurationOptionsResponse>"
+        )
     if action == "GetStatus" and ptz:
+        pos_x, pos_y = PTZ_CTRL.get_position(name)
         return (
             "<tptz:GetStatusResponse><tptz:PTZStatus>"
-            '<tt:Position><tt:PanTilt x="0.0" y="0.0"/></tt:Position>'
+            f'<tt:Position><tt:PanTilt x="{pos_x:.2f}" y="{pos_y:.2f}"/></tt:Position>'
             "<tt:MoveStatus><tt:PanTilt>IDLE</tt:PanTilt></tt:MoveStatus>"
             f"<tt:UtcTime>{now.strftime('%Y-%m-%dT%H:%M:%SZ')}</tt:UtcTime>"
             "</tptz:PTZStatus></tptz:GetStatusResponse>"
         )
-    if action in ("ContinuousMove", "RelativeMove") and ptz:
+    if action in ("ContinuousMove", "RelativeMove", "AbsoluteMove") and ptz:
         pan, tilt = 0.0, 0.0
         if root is not None:
             pt = root.find(f".//{{{TT_NS}}}PanTilt")
@@ -451,18 +478,53 @@ def build_soap_response(
                 pan = float(pt.attrib.get("x", "0"))
                 tilt = float(pt.attrib.get("y", "0"))
         threading.Thread(
-            target=send_wyze_ptz, args=(mac, model, pan, tilt, False), daemon=True
+            target=PTZ_CTRL.move,
+            kwargs={"cam_name": name, "mac": cam["mac"], "model": cam["model"], "pan": pan, "tilt": tilt},
+            daemon=True,
         ).start()
         return f"<tptz:{action}Response/>"
     if action == "GotoHomePosition" and ptz:
         threading.Thread(
-            target=send_wyze_ptz, args=(mac, model, 0.0, 0.0, True), daemon=True
+            target=PTZ_CTRL.move,
+            kwargs={"cam_name": name, "mac": cam["mac"], "model": cam["model"], "home": True},
+            daemon=True,
         ).start()
         return "<tptz:GotoHomePositionResponse/>"
     if action == "Stop" and ptz:
         return "<tptz:StopResponse/>"
     if action == "GetPresets" and ptz:
-        return "<tptz:GetPresetsResponse/>"
+        items = "".join(
+            f'<tptz:Preset token="{xml_escape(p["token"])}"><tt:Name>{xml_escape(p["name"])}</tt:Name>'
+            f'<tt:PTZPosition><tt:PanTilt x="{p["pan"]:.2f}" y="{p["tilt"]:.2f}"/></tt:PTZPosition></tptz:Preset>'
+            for p in PTZ_CTRL.get_presets(name)
+        )
+        return f"<tptz:GetPresetsResponse>{items}</tptz:GetPresetsResponse>"
+    if action == "SetPreset" and ptz:
+        preset_name = ""
+        preset_tok = ""
+        if root is not None:
+            preset_name = root.findtext(".//{http://www.onvif.org/ver20/ptz/wsdl}PresetName") or ""
+            preset_tok = root.findtext(".//{http://www.onvif.org/ver20/ptz/wsdl}PresetToken") or ""
+        tok = PTZ_CTRL.set_preset(name, name=preset_name, token=preset_tok)
+        return f"<tptz:SetPresetResponse><tptz:PresetToken>{xml_escape(tok)}</tptz:PresetToken></tptz:SetPresetResponse>"
+    if action == "GotoPreset" and ptz:
+        preset_tok = ""
+        if root is not None:
+            preset_tok = root.findtext(".//{http://www.onvif.org/ver20/ptz/wsdl}PresetToken") or ""
+        if preset_tok:
+            threading.Thread(
+                target=PTZ_CTRL.move,
+                kwargs={"cam_name": name, "mac": cam["mac"], "model": cam["model"], "preset_token": preset_tok},
+                daemon=True,
+            ).start()
+        return "<tptz:GotoPresetResponse/>"
+    if action == "RemovePreset" and ptz:
+        preset_tok = ""
+        if root is not None:
+            preset_tok = root.findtext(".//{http://www.onvif.org/ver20/ptz/wsdl}PresetToken") or ""
+        if preset_tok:
+            PTZ_CTRL.remove_preset(name, preset_tok)
+        return "<tptz:RemovePresetResponse/>"
 
     return f"<tds:{action or 'Unknown'}Response/>"
 
@@ -661,6 +723,8 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
                                 "width": int(c.get("width", 1920)),
                                 "height": int(c.get("height", 1080)),
                                 "ptz": bool(c.get("ptz", False)),
+                                "presets": PTZ_CTRL.get_presets(c["name"]) if c.get("ptz") else [],
+                                "health": WATCHDOG.get_metrics(c["name"]),
                                 "rtsp": f"rtsp://{HOST_IP}:{RTSP_PORT}/{c['name']}?video=h264",
                             }
                             for c in cameras
@@ -717,13 +781,33 @@ def make_dashboard_handler(cameras: list[dict[str, Any]]):
                 except ValueError:
                     self.send_error(400, "Invalid JSON")
                     return
-                res = send_wyze_ptz(
-                    cam["mac"],
-                    cam["model"],
-                    float(req_data.get("pan", 0.0)),
-                    float(req_data.get("tilt", 0.0)),
-                    bool(req_data.get("home", False)),
+                res = PTZ_CTRL.move(
+                    cam_name=cam["name"],
+                    mac=cam["mac"],
+                    model=cam["model"],
+                    pan=float(req_data.get("pan", 0.0)),
+                    tilt=float(req_data.get("tilt", 0.0)),
+                    home=bool(req_data.get("home", False)),
+                    preset_token=str(req_data.get("preset", "")),
+                    force=True,
                 )
+                body = json.dumps(res).encode("utf-8")
+                self.send_response(200 if res.get("ok") else 502)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if path.startswith("/api/restart-stream/"):
+                if not verify_wsse_or_basic(self.headers, None, ONVIF_USER, ONVIF_PASS):
+                    self.send_error(401, "Unauthorized")
+                    return
+                cam_name = path.removeprefix("/api/restart-stream/").strip("/")
+                if cam_name not in cam_map:
+                    self.send_error(404, "Unknown camera")
+                    return
+                res = WATCHDOG.reset_stream(cam_name)
                 body = json.dumps(res).encode("utf-8")
                 self.send_response(200 if res.get("ok") else 502)
                 self.send_header("Content-Type", "application/json")
@@ -783,7 +867,7 @@ def telemetry_loop(camera_count: int) -> None:
 
 
 def main() -> None:
-    threading.Thread(target=ensure_go2rtc_rtsp_port, daemon=True).start()
+    threading.Thread(target=WATCHDOG.run_forever, daemon=True).start()
     cameras = load_cameras_from_config()
     if not cameras:
         print("[onvif] No cameras configured or discovered; exiting.", flush=True)

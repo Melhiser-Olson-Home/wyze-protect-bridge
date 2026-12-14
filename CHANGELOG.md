@@ -5,6 +5,17 @@ All notable changes to **Wyze Protect Bridge** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-14
+
+### Added
+- **Full ONVIF PTZ Service & Persistent Presets (`onvif-bridge/ptz.py`):**
+  - Added `GetConfigurationOptions`, `AbsoluteMove`, `SetPreset`, `GotoPreset`, and `RemovePreset` alongside `ContinuousMove`, `RelativeMove`, `GotoHomePosition`, and `Stop` so UniFi Protect activates native PTZ joystick and preset controls.
+  - Added rate-limit debouncing (`PTZ_MIN_INTERVAL=0.6s`), persistent preset storage (`/wyze-config/ptz-presets.json`), and preset recall buttons in the Dashboard PTZ pad.
+- **WebRTC Stall Watchdog & Live Stream Health (`onvif-bridge/watchdog.py`):**
+  - Monitors `go2rtc` `/api/streams` every 30s and automatically resets stalled `webrtc/wyze` producers with exponential backoff without disrupting healthy cameras.
+  - Surfaces live per-camera telemetry (`Protect Connected`, `bytes_recv`, `Stalled` badge) and a one-click **↻ Reset Stream** button (`POST /api/restart-stream/<cam>`) on every Dashboard card.
+- **12-Month Technical Roadmap (`docs/ROADMAP.md`):** Added prioritized P0–P3 engineering roadmap for contributors and agents.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added
