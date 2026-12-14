@@ -392,6 +392,24 @@ class TestExternalCamerasAndLiveHttp(unittest.TestCase):
             onvif.shutdown()
             onvif.server_close()
 
+    def test_two_way_audio_profile_t_and_bitrate_and_wake(self):
+        from watchdog import StreamWatchdog
+
+        with patch.object(server, "PROTECT_TWO_WAY_AUDIO", True):
+            prof = server.build_soap_response(SAMPLE_CAM, "GetProfiles")
+            self.assertIn("AudioOutputConfiguration", prof)
+            self.assertIn("AudioDecoderConfiguration", prof)
+            outs = server.build_soap_response(SAMPLE_CAM, "GetAudioOutputs")
+            self.assertIn("AO_dayroom_cam", outs)
+
+        wd = StreamWatchdog("http://127.0.0.1:1984")
+        p1 = {"dayroom_cam": {"producers": [{"format_name": "webrtc/wyze", "bytes_recv": 100000}], "consumers": [{"format_name": "rtsp"}]}}
+        p2 = {"dayroom_cam": {"producers": [{"format_name": "webrtc/wyze", "bytes_recv": 350000}], "consumers": [{"format_name": "rtsp"}]}}
+        wd.inspect_streams_payload(p1, now=10.0)
+        wd.inspect_streams_payload(p2, now=20.0)
+        # (250,000 bytes * 8) / (10s * 1000) = 200.0 kbps
+        self.assertEqual(wd.get_metrics("dayroom_cam")["bitrate_kbps"], 200.0)
+
 
 if __name__ == "__main__":
     unittest.main()

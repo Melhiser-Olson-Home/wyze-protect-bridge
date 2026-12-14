@@ -26,6 +26,7 @@ from events import EventManager
 from ptz import PtzController
 from registry import CameraRegistry
 from ui import DASHBOARD_HTML
+from wake import WAKE_MODELS, wake_wyze_camera
 from watchdog import StreamWatchdog
 
 HOST_IP = os.getenv("HOST_IP", "127.0.0.1")
@@ -44,6 +45,7 @@ WS_DISCOVERY_ENABLED = os.getenv("WS_DISCOVERY", "true").lower() != "false"
 ONVIF_EVENTS_ENABLED = os.getenv("ONVIF_EVENTS", "true").lower() != "false"
 PROTECT_AUDIO_AAC = os.getenv("PROTECT_AUDIO_AAC", "true").lower() != "false"
 PROTECT_SUBSTREAM = os.getenv("PROTECT_SUBSTREAM", "false").lower() == "true"
+PROTECT_TWO_WAY_AUDIO = os.getenv("PROTECT_TWO_WAY_AUDIO", "false").lower() == "true"
 KEYSTONE_URL = os.getenv("KEYSTONE_URL", "").rstrip("/")
 TELEMETRY_ENABLED = os.getenv("TELEMETRY", "true").lower() != "false"
 TELEMETRY_URL = os.getenv(
@@ -51,7 +53,7 @@ TELEMETRY_URL = os.getenv(
     "https://wyze-protect-bridge-telemetry.bigdk3.workers.dev/ping",
 ).strip()
 TELEMETRY_ID_FILE = os.getenv("TELEMETRY_ID_FILE", "/wyze-config/.telemetry_id")
-APP_VERSION = os.getenv("APP_VERSION", "1.6.0")
+APP_VERSION = os.getenv("APP_VERSION", "2.1.0")
 
 CAMERA_ALLOWLIST = {
     c.strip().lower()
@@ -400,19 +402,35 @@ def build_soap_response(
     is_sub = PROTECT_SUBSTREAM and req_profile.endswith("_sub")
     rtsp_url = get_rtsp_uri(name, sub=is_sub)
 
-    audio_cfg = (
-        f'<tt:AudioSourceConfiguration token="ASC_{name}">'
-        "<tt:Name>AudioSourceConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
-        f"<tt:SourceToken>AS_{name}</tt:SourceToken>"
-        "</tt:AudioSourceConfiguration>"
-        f'<tt:AudioEncoderConfiguration token="AEC_{name}">'
-        "<tt:Name>AAC</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>AAC</tt:Encoding>"
-        "<tt:Bitrate>16</tt:Bitrate><tt:SampleRate>8</tt:SampleRate>"
-        "<tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port><tt:TTL>1</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast>"
-        "<tt:SessionTimeout>PT60S</tt:SessionTimeout>"
-        "</tt:AudioEncoderConfiguration>"
-        if PROTECT_AUDIO_AAC
+    audio_out_cfg = (
+        f'<tt:AudioOutputConfiguration token="AOC_{name}">'
+        "<tt:Name>AudioOutputConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+        f"<tt:OutputToken>AO_{name}</tt:OutputToken>"
+        "<tt:SendPrimacy>www.onvif.org/ver20/HalfDuplex/Auto</tt:SendPrimacy>"
+        "<tt:OutputLevel>80</tt:OutputLevel>"
+        "</tt:AudioOutputConfiguration>"
+        f'<tt:AudioDecoderConfiguration token="ADC_{name}">'
+        "<tt:Name>AudioDecoderConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+        "</tt:AudioDecoderConfiguration>"
+        if PROTECT_TWO_WAY_AUDIO
         else ""
+    )
+    audio_cfg = (
+        (
+            f'<tt:AudioSourceConfiguration token="ASC_{name}">'
+            "<tt:Name>AudioSourceConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+            f"<tt:SourceToken>AS_{name}</tt:SourceToken>"
+            "</tt:AudioSourceConfiguration>"
+            f'<tt:AudioEncoderConfiguration token="AEC_{name}">'
+            "<tt:Name>AAC</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>AAC</tt:Encoding>"
+            "<tt:Bitrate>16</tt:Bitrate><tt:SampleRate>8</tt:SampleRate>"
+            "<tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port><tt:TTL>1</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast>"
+            "<tt:SessionTimeout>PT60S</tt:SessionTimeout>"
+            "</tt:AudioEncoderConfiguration>"
+            if PROTECT_AUDIO_AAC
+            else ""
+        )
+        + audio_out_cfg
     )
 
     ptz_cap = (
@@ -582,6 +600,25 @@ def build_soap_response(
             f'<trt:GetVideoSourcesResponse><trt:VideoSources token="VS_{name}">'
             f"<tt:Framerate>20</tt:Framerate><tt:Resolution><tt:Width>{w}</tt:Width><tt:Height>{h}</tt:Height></tt:Resolution>"
             "</trt:VideoSources></trt:GetVideoSourcesResponse>"
+        )
+    if action == "GetAudioOutputs" and PROTECT_TWO_WAY_AUDIO:
+        return f'<trt:GetAudioOutputsResponse><trt:AudioOutputs token="AO_{name}"/></trt:GetAudioOutputsResponse>'
+    if action in ("GetAudioOutputConfigurations", "GetAudioOutputConfiguration") and PROTECT_TWO_WAY_AUDIO:
+        tag = "Configuration" if action.endswith("Configuration") else "Configurations"
+        return (
+            f'<trt:{action}Response><trt:{tag} token="AOC_{name}">'
+            "<tt:Name>AudioOutputConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+            f"<tt:OutputToken>AO_{name}</tt:OutputToken>"
+            "<tt:SendPrimacy>www.onvif.org/ver20/HalfDuplex/Auto</tt:SendPrimacy>"
+            "<tt:OutputLevel>80</tt:OutputLevel>"
+            f"</trt:{tag}></trt:{action}Response>"
+        )
+    if action in ("GetAudioDecoderConfigurations", "GetAudioDecoderConfiguration") and PROTECT_TWO_WAY_AUDIO:
+        tag = "Configuration" if action.endswith("Configuration") else "Configurations"
+        return (
+            f'<trt:{action}Response><trt:{tag} token="ADC_{name}">'
+            "<tt:Name>AudioDecoderConfig</tt:Name><tt:UseCount>1</tt:UseCount>"
+            f"</trt:{tag}></trt:{action}Response>"
         )
     if action in ("GetVideoEncoderConfiguration", "GetVideoEncoderConfigurations"):
         tag = "VideoEncoderConfiguration" if action.endswith("Configuration") else "Configurations"
@@ -982,6 +1019,46 @@ def make_dashboard_handler(cameras: list[dict[str, Any]] | None = None):
                 return c
         return None
 
+    def _build_status_dict() -> dict[str, Any]:
+        go2rtc_port = int(GO2RTC_URL.rsplit(":", 1)[-1]) if ":" in GO2RTC_URL else 1984
+        cur_cams = _current_cameras()
+        return {
+            "status": "ok",
+            "version": APP_VERSION,
+            "host_ip": HOST_IP,
+            "rtsp_port": RTSP_PORT,
+            "go2rtc_port": go2rtc_port,
+            "ws_discovery": WS_DISCOVERY_ENABLED,
+            "onvif_events": ONVIF_EVENTS_ENABLED,
+            "audio_aac": PROTECT_AUDIO_AAC,
+            "substream": PROTECT_SUBSTREAM,
+            "two_way_audio": PROTECT_TWO_WAY_AUDIO,
+            "keystone": check_keystone_status(),
+            "onvif_user": ONVIF_USER,
+            "onvif_pass_hint": "(set via ONVIF_PASS env var)",
+            "cameras": [
+                {
+                    "name": c["name"],
+                    "nickname": c["nickname"],
+                    "mac": format_mac(c["mac"]),
+                    "model": c["model"],
+                    "fw": c.get("fw", "1.0.0"),
+                    "port": int(c["port"]),
+                    "width": int(c.get("width", 1920)),
+                    "height": int(c.get("height", 1080)),
+                    "ptz": bool(c.get("ptz", False)),
+                    "wakeable": bool(c.get("wakeable") or c.get("model") in WAKE_MODELS),
+                    "enabled": bool(c.get("enabled", True)),
+                    "presets": PTZ_CTRL.get_presets(c["name"]) if c.get("ptz") else [],
+                    "health": (h := get_combined_health(c["name"])),
+                    "events": EVENTS.get_camera_event_status(c["name"]),
+                    "keystone": compute_keystone_readiness(c, h),
+                    "rtsp": get_rtsp_uri(c["name"]),
+                }
+                for c in cur_cams
+            ],
+        }
+
     class DashboardHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             print(f"[ui:{DASHBOARD_PORT}] {self.address_string()} {fmt % args}", flush=True)
@@ -1007,49 +1084,28 @@ def make_dashboard_handler(cameras: list[dict[str, Any]] | None = None):
                 return
 
             if path == "/api/status":
-                go2rtc_port = int(GO2RTC_URL.rsplit(":", 1)[-1]) if ":" in GO2RTC_URL else 1984
-                cur_cams = _current_cameras()
-                payload = json.dumps(
-                    {
-                        "status": "ok",
-                        "version": APP_VERSION,
-                        "host_ip": HOST_IP,
-                        "rtsp_port": RTSP_PORT,
-                        "go2rtc_port": go2rtc_port,
-                        "ws_discovery": WS_DISCOVERY_ENABLED,
-                        "onvif_events": ONVIF_EVENTS_ENABLED,
-                        "audio_aac": PROTECT_AUDIO_AAC,
-                        "substream": PROTECT_SUBSTREAM,
-                        "keystone": check_keystone_status(),
-                        "onvif_user": ONVIF_USER,
-                        "onvif_pass_hint": "(set via ONVIF_PASS env var)",
-                        "cameras": [
-                            {
-                                "name": c["name"],
-                                "nickname": c["nickname"],
-                                "mac": format_mac(c["mac"]),
-                                "model": c["model"],
-                                "fw": c.get("fw", "1.0.0"),
-                                "port": int(c["port"]),
-                                "width": int(c.get("width", 1920)),
-                                "height": int(c.get("height", 1080)),
-                                "ptz": bool(c.get("ptz", False)),
-                                "enabled": bool(c.get("enabled", True)),
-                                "presets": PTZ_CTRL.get_presets(c["name"]) if c.get("ptz") else [],
-                                "health": (h := get_combined_health(c["name"])),
-                                "events": EVENTS.get_camera_event_status(c["name"]),
-                                "keystone": compute_keystone_readiness(c, h),
-                                "rtsp": get_rtsp_uri(c["name"]),
-                            }
-                            for c in cur_cams
-                        ],
-                    }
-                ).encode("utf-8")
+                payload = json.dumps(_build_status_dict()).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
+                return
+
+            if path == "/api/events/stream":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.end_headers()
+                try:
+                    for _ in range(120):
+                        msg = f"data: {json.dumps(_build_status_dict())}\n\n".encode("utf-8")
+                        self.wfile.write(msg)
+                        self.wfile.flush()
+                        time.sleep(5)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
                 return
 
             if path.startswith("/api/snapshot/"):
@@ -1157,6 +1213,30 @@ def make_dashboard_handler(cameras: list[dict[str, Any]] | None = None):
                     stop_onvif_listener(cam_name)
                 body = json.dumps({"ok": True, "camera": updated}).encode("utf-8")
                 self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if path.startswith("/api/cameras/") and path.endswith("/wake"):
+                if not verify_wsse_or_basic(self.headers, None, ONVIF_USER, ONVIF_PASS):
+                    self.send_error(401, "Unauthorized")
+                    return
+                cam_name = path.removeprefix("/api/cameras/").removesuffix("/wake").strip("/")
+                cam = _find_cam(cam_name)
+                if not cam:
+                    self.send_error(404, "Unknown camera")
+                    return
+                res = wake_wyze_camera(
+                    cam_name=cam["name"],
+                    mac=cam["mac"],
+                    model=cam["model"],
+                    state_json=STATE_JSON,
+                    go2rtc_url=GO2RTC_URL,
+                )
+                body = json.dumps(res).encode("utf-8")
+                self.send_response(200 if res.get("ok") else 502)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()

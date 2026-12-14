@@ -10,6 +10,7 @@ import urllib.request
 from typing import Any
 
 PTZ_MODELS = {"WYZECP1_JEF", "HL_PAN2", "HL_PAN3", "HL_PAN4", "HL_PANP", "ME_WCO3"}
+WAKE_MODELS = {"GW_DBD", "AN_RSCW", "WVOD1", "HL_WCO2", "HL_DB2", "GW_BE1"}
 MODEL_RESOLUTIONS = {
     "HL_CAM4": (2560, 1440),
     "HL_PAN3": (1920, 1440),
@@ -153,6 +154,7 @@ class CameraRegistry:
                     "width": w,
                     "height": h,
                     "ptz": model in PTZ_MODELS,
+                    "wakeable": model in WAKE_MODELS,
                     "enabled": bool(rec.get("enabled", True)),
                 }
                 self._cameras[name] = entry

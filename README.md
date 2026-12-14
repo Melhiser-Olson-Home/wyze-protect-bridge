@@ -115,6 +115,7 @@ Full step-by-step instructions are in [docs/unifi-protect-keystone.md](docs/unif
 | `ONVIF_EVENTS` | `true` | Expose ONVIF PullPoint `EventService` (`CellMotionDetector/Motion` & `DigitalInput` doorbell triggers) + `POST /api/events/<cam>` webhook |
 | `PROTECT_AUDIO_AAC` | `true` | Auto-register H.264-copy + AAC audio streams (`<cam>_protect`) in `go2rtc` for UniFi Protect live audio & Keystone Smart Audio detections |
 | `PROTECT_SUBSTREAM` | `false` | Set `true` to advertise a second `640×360` ONVIF substream profile (`Profile_<cam>_sub`) for Protect multi-view grids |
+| `PROTECT_TWO_WAY_AUDIO` | `false` | Set `true` to advertise ONVIF Profile T two-way audio backchannel (`AudioOutputConfiguration` / `AudioDecoderConfiguration`) |
 | `KEYSTONE_URL` | *(empty)* | Optional URL of your Keystone instance (e.g. `http://192.168.1.55:8000`) to display live Keystone reachability in the Dashboard |
 | `EXTERNAL_CAMERAS` | *(empty)* | Optional JSON array of non-Wyze RTSP/`go2rtc` cameras (Reolink, Ring, Amcrest, ESP32-CAM) to expose through the same ONVIF + WS-Discovery bridge |
 | `TELEMETRY` | `true` | Set `false` to opt out of anonymous install & camera-count telemetry |

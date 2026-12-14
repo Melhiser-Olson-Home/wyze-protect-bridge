@@ -1,5 +1,5 @@
 name: Wyze Protect Bridge
-version: "1.6.0"
+version: "2.1.0"
 slug: wyze_protect_bridge
 description: ONVIF + PTZ + WS-Discovery + Motion Event bridge for Wyze & go2rtc cameras into UniFi Protect and Keystone AI
 url: https://github.com/dmkjr/wyze-protect-bridge

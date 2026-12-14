@@ -37,6 +37,7 @@ class StreamWatchdog:
         self._lock = threading.Lock()
         self._metrics: dict[str, dict[str, Any]] = {}
         self._prev_bytes: dict[str, int] = {}
+        self._prev_ts: dict[str, float] = {}
         self._stall_counts: dict[str, int] = {}
         self._reset_counts: dict[str, int] = {}
         self._last_reset_at: dict[str, float] = {}
@@ -50,6 +51,7 @@ class StreamWatchdog:
                     {
                         "state": "idle",
                         "bytes_recv": 0,
+                        "bitrate_kbps": 0.0,
                         "consumers": 0,
                         "protect_connected": False,
                         "format": "",
@@ -149,7 +151,13 @@ class StreamWatchdog:
                 )
 
                 prev = self._prev_bytes.get(name, -1)
+                prev_ts = self._prev_ts.get(name, 0.0)
                 self._prev_bytes[name] = bytes_recv
+                self._prev_ts[name] = ts
+
+                bitrate_kbps = 0.0
+                if prev >= 0 and prev_ts > 0.0 and ts > prev_ts and bytes_recv > prev:
+                    bitrate_kbps = round(((bytes_recv - prev) * 8.0) / ((ts - prev_ts) * 1000.0), 1)
 
                 stalled = False
                 if consumers and active_webrtc and (bytes_recv == 0 or bytes_recv == prev):
@@ -175,6 +183,7 @@ class StreamWatchdog:
                 self._metrics[name] = {
                     "state": state,
                     "bytes_recv": bytes_recv,
+                    "bitrate_kbps": bitrate_kbps,
                     "consumers": len(consumers),
                     "protect_connected": protect_conn,
                     "format": fmt,

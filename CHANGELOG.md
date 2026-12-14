@@ -5,6 +5,16 @@ All notable changes to **Wyze Protect Bridge** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-14
+
+### Added
+- **Battery & Doorbell On-Demand Wakeup (`onvif-bridge/wake.py`, `POST /api/cameras/<name>/wake`):**
+  - Sends Wyze Cloud wakeup (`power_on`) + `go2rtc` stream pre-warm for sleeping battery/doorbell cameras (`GW_DBD` Doorbell Duo, `AN_RSCW` Battery Cam Pro, `WVOD1`, `HL_WCO2`, `HL_DB2`, `GW_BE1`), with a one-click **☀ Wake** button in the Dashboard.
+- **Dashboard v2 Real-Time SSE Telemetry (`GET /api/events/stream`) & Live Bitrate (`bitrate_kbps`):**
+  - Streams live per-camera `bitrate_kbps` (`Mbps`/`kbps`), `Protect Connected`, and `Stalled` health updates every 5s via Server-Sent Events without reloading active video players.
+- **ONVIF Profile T Two-Way Audio Backchannel (`PROTECT_TWO_WAY_AUDIO=true`):**
+  - Optional opt-in advertisement of `AudioOutputConfiguration`, `AudioDecoderConfiguration`, `GetAudioOutputs`, `GetAudioOutputConfigurations`, and `GetAudioDecoderConfigurations`.
+
 ## [2.0.0] - 2026-12-14
 
 ### Changed

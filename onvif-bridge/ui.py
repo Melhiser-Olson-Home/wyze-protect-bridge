@@ -693,6 +693,21 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       }
     }
 
+    async function wakeCamera(cam) {
+      try {
+        const res = await fetch(`/api/cameras/${encodeURIComponent(cam)}/wake`, { method: 'POST' });
+        toast(res.ok ? `Wakeup sent to ${cam}` : `Wake failed (${res.status})`);
+      } catch {
+        toast('Wake request failed');
+      }
+    }
+
+    function fmtBitrate(kbps) {
+      if (!kbps || kbps <= 0) return '';
+      if (kbps >= 1000) return ` · ${(kbps / 1000).toFixed(2)} Mbps`;
+      return ` · ${Math.round(kbps)} kbps`;
+    }
+
     function fmtBytes(n) {
       if (!n) return '';
       if (n > 1048576) return ` · ${(n / 1048576).toFixed(1)} MB`;
@@ -733,11 +748,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
           : `<img src="/api/snapshot/${encodeURIComponent(c.name)}?t=${ts}" alt="${safeNick} snapshot" loading="lazy" />`;
 
         const h = c.health || {};
+        const rateTxt = fmtBitrate(h.bitrate_kbps) || fmtBytes(h.bytes_recv);
         const statusChip = h.stalled
-          ? `<span class="chip warn">▲ Stalled</span>`
+          ? `<span class="chip warn" data-health-chip="${safeName}">▲ Stalled</span>`
           : h.protect_connected
-            ? `<span class="chip protect">● Protect${fmtBytes(h.bytes_recv)}</span>`
-            : `<span class="chip live">● ${Number(c.width)}×${Number(c.height)}${fmtBytes(h.bytes_recv)}</span>`;
+            ? `<span class="chip protect" data-health-chip="${safeName}">● Protect${rateTxt}</span>`
+            : `<span class="chip live" data-health-chip="${safeName}">● ${Number(c.width)}×${Number(c.height)}${rateTxt}</span>`;
 
         const ptzHtml = c.ptz ? `
           <div class="ptz-bar">
@@ -771,6 +787,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
                 </div>
                 <div style="display:flex; gap:6px; align-items:center;">
                   <button class="btn" style="height:30px; padding:0 9px; font-size:0.72rem; ${c.enabled ? 'border-color:var(--ok); color:var(--ok); background:var(--ok-soft);' : ''}" type="button" data-toggle-cam="${safeName}" data-next-enabled="${c.enabled ? '0' : '1'}">${c.enabled ? 'Protect ON' : 'Protect OFF'}</button>
+                  ${c.wakeable ? `<button class="ptz-btn" type="button" title="Wake battery/doorbell camera" aria-label="Wake camera" data-wake-cam="${safeName}">☀</button>` : ''}
                   ${c.enabled ? `<button class="ptz-btn" type="button" title="Send test ONVIF motion event" aria-label="Send test motion event" data-motion-cam="${safeName}">⚡</button>` : ''}
                   <button class="ptz-btn" type="button" title="Reset stream" aria-label="Reset stream" data-reset-cam="${safeName}">↻</button>
                 </div>
@@ -819,8 +836,53 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       const motionBtn = e.target.closest('[data-motion-cam]');
       if (motionBtn) {
         testMotion(motionBtn.dataset.motionCam);
+        return;
+      }
+      const wakeBtn = e.target.closest('[data-wake-cam]');
+      if (wakeBtn) {
+        wakeCamera(wakeBtn.dataset.wakeCam);
       }
     });
+
+    function updateTelemetryInPlace(data) {
+      state.data = data;
+      const cams = data.cameras || [];
+      const enabledCams = cams.filter(c => c.enabled);
+      const ks = data.keystone || {};
+      const slotLimit = ks.ai_port_slot_limit || 10;
+      document.getElementById('m-count').textContent = `${cams.length} Camera${cams.length === 1 ? '' : 's'}`;
+      document.getElementById('m-slots').textContent = `${enabledCams.length} / ${slotLimit} AI Port`;
+      for (const c of cams) {
+        const el = document.querySelector(`[data-health-chip="${CSS.escape(c.name)}"]`);
+        if (!el) continue;
+        const h = c.health || {};
+        const rateTxt = fmtBitrate(h.bitrate_kbps) || fmtBytes(h.bytes_recv);
+        if (h.stalled) {
+          el.className = 'chip warn';
+          el.textContent = '▲ Stalled';
+        } else if (h.protect_connected) {
+          el.className = 'chip protect';
+          el.textContent = `● Protect${rateTxt}`;
+        } else {
+          el.className = 'chip live';
+          el.textContent = `● ${Number(c.width)}×${Number(c.height)}${rateTxt}`;
+        }
+      }
+    }
+
+    function connectSSE() {
+      if (typeof EventSource === 'undefined') return;
+      try {
+        const es = new EventSource('/api/events/stream');
+        es.onmessage = ev => {
+          try { updateTelemetryInPlace(JSON.parse(ev.data)); } catch {}
+        };
+        es.onerror = () => {
+          es.close();
+          setTimeout(connectSSE, 10000);
+        };
+      } catch {}
+    }
 
     async function load() {
       const res = await fetch('/api/status');
@@ -848,7 +910,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     }
 
     document.getElementById('btn-refresh').addEventListener('click', load);
-    load();
+    load().then(connectSSE);
   </script>
 </body>
 </html>
