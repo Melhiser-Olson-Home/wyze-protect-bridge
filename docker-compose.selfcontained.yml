@@ -25,9 +25,10 @@ services:
       DASHBOARD_PORT: "8088"    # ONVIF dashboard
       RTSP_PORT: "8555"         # go2rtc RTSP output
       ONVIF_PORT_START: "8001"  # first per-camera ONVIF port
-      # Python layer reads the bundled engine's state from /config:
+      # Python layer reads the bundled engine's state from /config.
+      # Do NOT set GO2RTC_URL — the engine reads it too and would switch to
+      # external-go2rtc mode; the Python default (127.0.0.1:1984) is correct.
       WYZE_BRIDGE_URL: "http://127.0.0.1:5000"
-      GO2RTC_URL: "http://127.0.0.1:1984"
       GO2RTC_YAML: "/config/go2rtc.yaml"
       STATE_JSON: "/config/wyze-bridge.state.json"
       ONVIF_REGISTRY_FILE: "/config/onvif-registry.json"

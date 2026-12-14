@@ -85,10 +85,13 @@ ENV PYTHONUNBUFFERED=1 \
     DASHBOARD_PORT=8088 \
     RTSP_PORT=8555 \
     WYZE_BRIDGE_URL=http://127.0.0.1:5000 \
-    GO2RTC_URL=http://127.0.0.1:1984 \
     GO2RTC_YAML=/config/go2rtc.yaml \
     STATE_JSON=/config/wyze-bridge.state.json \
     ONVIF_REGISTRY_FILE=/config/onvif-registry.json \
     TELEMETRY_ID_FILE=/config/.telemetry_id
+# NOTE: do NOT set GO2RTC_URL here — the engine reads the same variable and
+# would switch to "external go2rtc" mode instead of spawning its own.
+# The Python layer's built-in default (http://127.0.0.1:1984) already points
+# at the engine-spawned go2rtc.
 
 ENTRYPOINT ["/entrypoint.sh"]
