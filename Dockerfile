@@ -65,8 +65,7 @@ RUN apk add --no-cache ca-certificates tzdata ffmpeg python3 && \
 COPY --from=engine-build  /wyze-bridge  /usr/local/bin/wyze-bridge
 COPY --from=engine-build  /gwell-proxy  /usr/local/bin/gwell-proxy
 COPY --from=go2rtc-fetch  /go2rtc       /usr/local/bin/go2rtc
-COPY onvif-bridge/server.py onvif-bridge/ui.py onvif-bridge/ptz.py \
-     onvif-bridge/registry.py onvif-bridge/watchdog.py /app/
+COPY onvif-bridge/*.py /app/
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh /usr/local/bin/wyze-bridge /usr/local/bin/go2rtc
 
