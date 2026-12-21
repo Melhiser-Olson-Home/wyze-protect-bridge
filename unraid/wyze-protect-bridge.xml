@@ -4,7 +4,7 @@
   <Repository>ghcr.io/melhiser-olson-home/wyze-protect-bridge:latest</Repository>
   <Registry>https://github.com/Melhiser-Olson-Home/wyze-protect-bridge/pkgs/container/wyze-protect-bridge</Registry>
   <Network>br0</Network>
-  <MyIP>192.168.1.60</MyIP>
+  <MyIP>192.168.75.60</MyIP>
   <Privileged>false</Privileged>
   <Support>https://github.com/Melhiser-Olson-Home/wyze-protect-bridge/issues</Support>
   <Project>https://github.com/Melhiser-Olson-Home/wyze-protect-bridge</Project>
@@ -15,8 +15,8 @@
   <Icon>https://raw.githubusercontent.com/Melhiser-Olson-Home/wyze-protect-bridge/main/docs/images/hero-banner.jpg</Icon>
 
   <!-- Network: HOST_IP must equal the Fixed IP above -->
-  <Config Name="Host LAN IP" Target="HOST_IP" Default="192.168.1.60" Mode="" Description="This container's own IP on br0 (same as the Fixed IP). The dashboard is served here." Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="Per-Camera IPs" Target="CAMERA_IPS" Default="" Mode="" Description="camera_name=IP pairs, comma-separated (e.g. back_yard=192.168.1.61,drainage_cam=192.168.1.62). Each camera gets its own IP and MAC so Protect can adopt it. Use free IPs outside the DHCP pool. Needs the Extra Parameters (NET_ADMIN + sysctls)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Host LAN IP" Target="HOST_IP" Default="192.168.75.60" Mode="" Description="This container's own IP on br0 (same as the Fixed IP). The dashboard is served here." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Per-Camera IPs" Target="CAMERA_IPS" Default="back_yard=192.168.75.61,drainage_cam=192.168.75.62,furnace_room=192.168.75.63" Mode="" Description="camera_name=IP pairs, comma-separated (e.g. back_yard=192.168.1.61,drainage_cam=192.168.1.62). Each camera gets its own IP and MAC so Protect can adopt it. Use free IPs outside the DHCP pool. Needs the Extra Parameters (NET_ADMIN + sysctls)." Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="Dashboard Port" Target="DASHBOARD_PORT" Default="8080" Mode="" Description="Web dashboard port (0 disables)." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="go2rtc RTSP Port" Target="RTSP_PORT" Default="8555" Mode="" Description="RTSP port for the bundled go2rtc." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="ONVIF Base Port" Target="ONVIF_BASE_PORT" Default="8001" Mode="" Description="First per-camera ONVIF port (8001, 8002, ...)." Type="Variable" Display="always" Required="true" Mask="false"/>
