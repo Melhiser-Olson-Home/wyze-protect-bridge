@@ -64,12 +64,10 @@ RUN apk add --no-cache ca-certificates tzdata ffmpeg python3 iproute2 && \
 
 COPY --from=engine-build  /wyze-bridge  /usr/local/bin/wyze-bridge
 COPY --from=engine-build  /gwell-proxy  /usr/local/bin/gwell-proxy
-COPY --from=go2rtc-fetch  /go2rtc       /usr/local/bin/go2rtc.real
-# Supervisor in go2rtc's place: restarts it after a crash (docker/go2rtc-supervisor.sh).
-COPY docker/go2rtc-supervisor.sh /usr/local/bin/go2rtc
+COPY --from=go2rtc-fetch  /go2rtc       /usr/local/bin/go2rtc
 COPY onvif-bridge/*.py /app/
 COPY docker/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh /usr/local/bin/wyze-bridge /usr/local/bin/go2rtc /usr/local/bin/go2rtc.real
+RUN chmod +x /entrypoint.sh /usr/local/bin/wyze-bridge /usr/local/bin/go2rtc
 
 # Engine WebUI :5000 (configurable via BRIDGE_PORT), go2rtc API :1984,
 # go2rtc RTSP :8555, ONVIF dashboard :8088, ONVIF per-cam :8001+.
