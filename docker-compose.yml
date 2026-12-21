@@ -19,7 +19,7 @@ services:
       - ./config:/config
 
   onvif-bridge:
-    image: ghcr.io/dmkjr/wyze-protect-bridge:latest
+    image: ghcr.io/melhiser-olson-home/wyze-protect-bridge:latest
     build:
       context: ./onvif-bridge
     container_name: wyze-protect-onvif

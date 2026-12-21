@@ -12,7 +12,7 @@
   <Category>HomeAutomation: Security: MediaServer:Video</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <ExtraParams>--cap-add=NET_ADMIN --sysctl net.ipv4.conf.all.arp_ignore=1 --sysctl net.ipv4.conf.all.arp_announce=2 --sysctl net.ipv4.conf.all.rp_filter=0 --sysctl net.ipv4.conf.default.rp_filter=0</ExtraParams>
-  <Icon>https://raw.githubusercontent.com/dmkjr/wyze-protect-bridge/main/docs/images/hero-banner.jpg</Icon>
+  <Icon>https://raw.githubusercontent.com/Melhiser-Olson-Home/wyze-protect-bridge/main/docs/images/hero-banner.jpg</Icon>
 
   <!-- Network: HOST_IP must equal the Fixed IP above -->
   <Config Name="Host LAN IP" Target="HOST_IP" Default="192.168.1.60" Mode="" Description="This container's own IP on br0 (same as the Fixed IP). The dashboard is served here." Type="Variable" Display="always" Required="true" Mask="false"/>
