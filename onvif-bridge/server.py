@@ -55,6 +55,47 @@ TELEMETRY_URL = os.getenv(
 TELEMETRY_ID_FILE = os.getenv("TELEMETRY_ID_FILE", "/wyze-config/.telemetry_id")
 APP_VERSION = os.getenv("APP_VERSION", "2.1.0")
 
+def _parse_camera_ips(raw: str) -> dict[str, str]:
+    """Parse CAMERA_IPS ("back_yard=192.168.1.41,drainage_cam=192.168.1.42")."""
+    out: dict[str, str] = {}
+    for item in raw.split(","):
+        if "=" not in item:
+            continue
+        name, ip = item.split("=", 1)
+        name, ip = name.strip().lower(), ip.strip()
+        if name and ip:
+            socket.inet_aton(ip)  # fail fast on a malformed address
+            out[name] = ip
+    return out
+
+
+# Optional per-camera LAN IPs. UniFi Protect adopts only one ONVIF device per
+# IP address, so each camera that needs adopting gets its own IP. The
+# entrypoint creates one macvlan sub-interface per entry (needs NET_ADMIN).
+CAMERA_IPS = _parse_camera_ips(os.getenv("CAMERA_IPS", ""))
+
+
+def camera_iface_mac(cam_name: str) -> str:
+    """Deterministic locally-administered MAC for a camera's sub-interface.
+
+    Must match the derivation in docker/entrypoint.sh (md5 of lowercase name).
+    """
+    digest = hashlib.md5(cam_name.lower().encode("utf-8")).hexdigest()
+    return "02" + digest[:10].upper()
+
+
+def cam_ip(cam_name: str) -> str:
+    """LAN IP a camera is advertised on (its own IP if set, else HOST_IP)."""
+    return CAMERA_IPS.get(cam_name.lower(), HOST_IP)
+
+
+def cam_hw_mac(cam: dict[str, Any]) -> str:
+    """MAC reported in GetNetworkInterfaces (matches what ARP returns)."""
+    if cam["name"].lower() in CAMERA_IPS:
+        return camera_iface_mac(cam["name"])
+    return cam["mac"]
+
+
 CAMERA_ALLOWLIST = {
     c.strip().lower()
     for c in os.getenv("ONVIF_INCLUDE_CAMERAS", "").split(",")
@@ -127,11 +168,12 @@ def compute_keystone_readiness(cam: dict[str, Any], health: dict[str, Any]) -> d
 
 def get_rtsp_uri(cam_name: str, sub: bool = False) -> str:
     """Return the UniFi Protect RTSP URI for a camera (AAC-transcoded by default)."""
+    ip = cam_ip(cam_name)
     if sub and PROTECT_SUBSTREAM:
-        return f"rtsp://{HOST_IP}:{RTSP_PORT}/{cam_name}_sub"
+        return f"rtsp://{ip}:{RTSP_PORT}/{cam_name}_sub"
     if PROTECT_AUDIO_AAC:
-        return f"rtsp://{HOST_IP}:{RTSP_PORT}/{cam_name}_protect"
-    return f"rtsp://{HOST_IP}:{RTSP_PORT}/{cam_name}?video=h264"
+        return f"rtsp://{ip}:{RTSP_PORT}/{cam_name}_protect"
+    return f"rtsp://{ip}:{RTSP_PORT}/{cam_name}?video=h264"
 
 
 def get_combined_health(cam_name: str) -> dict[str, Any]:
@@ -381,14 +423,15 @@ def build_soap_response(
     name = cam["name"]
     nickname = xml_escape(cam["nickname"])
     mac = xml_escape(cam["mac"])
-    mac_fmt = xml_escape(format_mac(cam["mac"]))
+    mac_fmt = xml_escape(format_mac(cam_hw_mac(cam)))
     model = xml_escape(cam["model"])
     fw = xml_escape(cam.get("fw", "1.0.0"))
     port = int(cam["port"])
     w = int(cam.get("width", 1920))
     h = int(cam.get("height", 1080))
     ptz = bool(cam.get("ptz", False))
-    base_url = f"http://{HOST_IP}:{port}"
+    ip = cam_ip(name)
+    base_url = f"http://{ip}:{port}"
     snap_url = f"{base_url}/snapshot"
     now = datetime.now(timezone.utc)
 
@@ -554,7 +597,7 @@ def build_soap_response(
         return (
             '<tds:GetNetworkInterfacesResponse><tds:NetworkInterfaces token="eth0">'
             f"<tt:Enabled>true</tt:Enabled><tt:Info><tt:Name>eth0</tt:Name><tt:HwAddress>{mac_fmt}</tt:HwAddress><tt:MTU>1500</tt:MTU></tt:Info>"
-            f"<tt:IPv4><tt:Enabled>true</tt:Enabled><tt:Config><tt:Manual><tt:Address>{HOST_IP}</tt:Address><tt:PrefixLength>24</tt:PrefixLength></tt:Manual><tt:DHCP>false</tt:DHCP></tt:Config></tt:IPv4>"
+            f"<tt:IPv4><tt:Enabled>true</tt:Enabled><tt:Config><tt:Manual><tt:Address>{ip}</tt:Address><tt:PrefixLength>24</tt:PrefixLength></tt:Manual><tt:DHCP>false</tt:DHCP></tt:Config></tt:IPv4>"
             "</tds:NetworkInterfaces></tds:GetNetworkInterfacesResponse>"
         )
     if action == "GetScopes":
@@ -889,7 +932,7 @@ def build_probe_match(cam: dict[str, Any], msg_id: str) -> bytes:
     model = xml_escape(cam["model"])
     nick = xml_escape(cam["nickname"].replace(" ", "%20"))
     safe_msg_id = xml_escape(msg_id)
-    xaddr = f"http://{HOST_IP}:{port}/onvif/device_service"
+    xaddr = f"http://{cam_ip(cam['name'])}:{port}/onvif/device_service"
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
@@ -908,6 +951,26 @@ def build_probe_match(cam: dict[str, Any], msg_id: str) -> bytes:
         f"<d:XAddrs>{xaddr}</d:XAddrs><d:MetadataVersion>1</d:MetadataVersion>"
         "</d:ProbeMatch></d:ProbeMatches></s:Body></s:Envelope>"
     ).encode("utf-8")
+
+
+_REPLY_SOCKS: dict[str, socket.socket] = {}
+
+
+def _reply_sock(cam: dict[str, Any], default: socket.socket) -> socket.socket:
+    """Socket bound to the camera's own IP, so ProbeMatches come from it."""
+    ip = CAMERA_IPS.get(cam["name"].lower())
+    if not ip:
+        return default
+    s = _REPLY_SOCKS.get(ip)
+    if s is None:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+            s.bind((ip, 0))
+            _REPLY_SOCKS[ip] = s
+        except OSError as ex:
+            print(f"[ws-discovery] cannot bind reply socket on {ip}: {ex}", flush=True)
+            return default
+    return s
 
 
 def ws_discovery_loop(cameras: list[dict[str, Any]] | None = None) -> None:
@@ -943,7 +1006,7 @@ def ws_discovery_loop(cameras: list[dict[str, Any]] | None = None) -> None:
                 continue
             active_cams = REGISTRY.enabled_cameras() if cameras is None else cameras
             for cam in active_cams:
-                sock.sendto(build_probe_match(cam, msg_id), addr)
+                _reply_sock(cam, sock).sendto(build_probe_match(cam, msg_id), addr)
         except Exception as ex:
             print(f"[ws-discovery] error: {ex}", flush=True)
 
@@ -961,14 +1024,15 @@ def start_onvif_listener(cam: dict[str, Any]) -> bool:
         if name in _ACTIVE_LISTENERS:
             return False
         try:
-            srv = ThreadedTCPServer(("0.0.0.0", port), make_handler(cam))
+            bind_ip = CAMERA_IPS.get(name.lower(), "0.0.0.0")
+            srv = ThreadedTCPServer((bind_ip, port), make_handler(cam))
         except OSError as ex:
             print(f"[onvif] Failed to bind {name} on :{port}: {ex}", flush=True)
             return False
         _ACTIVE_LISTENERS[name] = srv
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(
-        f"[onvif] Serving {cam['nickname']} ({name}) on {HOST_IP}:{port} (PTZ={cam.get('ptz', False)}, AAC={PROTECT_AUDIO_AAC})",
+        f"[onvif] Serving {cam['nickname']} ({name}) on {cam_ip(name)}:{port} (PTZ={cam.get('ptz', False)}, AAC={PROTECT_AUDIO_AAC})",
         flush=True,
     )
     return True
@@ -1044,6 +1108,7 @@ def make_dashboard_handler(cameras: list[dict[str, Any]] | None = None):
                     "model": c["model"],
                     "fw": c.get("fw", "1.0.0"),
                     "port": int(c["port"]),
+                    "ip": cam_ip(c["name"]),
                     "width": int(c.get("width", 1920)),
                     "height": int(c.get("height", 1080)),
                     "ptz": bool(c.get("ptz", False)),

@@ -413,3 +413,42 @@ class TestExternalCamerasAndLiveHttp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPerCameraIps(unittest.TestCase):
+    IPS = {"dayroom_cam": "192.168.1.61"}
+
+    def test_parse_camera_ips(self):
+        parsed = server._parse_camera_ips(" Dayroom_Cam = 192.168.1.61 ,man_cave=192.168.1.62,bad")
+        self.assertEqual(parsed, {"dayroom_cam": "192.168.1.61", "man_cave": "192.168.1.62"})
+        with self.assertRaises(OSError):
+            server._parse_camera_ips("x=not-an-ip")
+
+    def test_iface_mac_is_local_and_matches_entrypoint(self):
+        mac = server.camera_iface_mac("Back_Yard")
+        self.assertEqual(mac, server.camera_iface_mac("back_yard"))
+        self.assertTrue(mac.startswith("02") and len(mac) == 12)
+        # Same derivation as docker/entrypoint.sh: md5(lowercase name)[:10]
+        self.assertEqual(mac[2:].lower(), hashlib.md5(b"back_yard").hexdigest()[:10])
+
+    def test_camera_advertised_on_own_ip(self):
+        with patch.object(server, "HOST_IP", "192.168.1.50"), patch.object(
+            server, "CAMERA_IPS", self.IPS
+        ), patch.object(server, "PROTECT_AUDIO_AAC", True):
+            raw = server.build_probe_match(SAMPLE_CAM, "urn:uuid:p")
+            xaddr = ET.fromstring(raw).findtext(
+                ".//{http://schemas.xmlsoap.org/ws/2005/04/discovery}XAddrs"
+            )
+            self.assertEqual(xaddr, "http://192.168.1.61:8002/onvif/device_service")
+            self.assertEqual(
+                server.get_rtsp_uri("dayroom_cam"), "rtsp://192.168.1.61:8555/dayroom_cam_protect"
+            )
+            nic = server.build_soap_response(SAMPLE_CAM, "GetNetworkInterfaces")
+            self.assertIn("<tt:Address>192.168.1.61</tt:Address>", nic)
+            self.assertIn(server.format_mac(server.camera_iface_mac("dayroom_cam")), nic)
+            # Cameras without an entry keep HOST_IP and their own MAC.
+            other = dict(SAMPLE_CAM, name="man_cave")
+            self.assertIn("<tt:Address>192.168.1.50</tt:Address>",
+                          server.build_soap_response(other, "GetNetworkInterfaces"))
+            self.assertIn("AA:11:BB:22:CC:33",
+                          server.build_soap_response(other, "GetNetworkInterfaces"))

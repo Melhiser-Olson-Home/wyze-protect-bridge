@@ -23,6 +23,60 @@ trap 'shutdown 1' EXIT HUP
 
 BRIDGE_PORT="${BRIDGE_PORT:-5000}"
 
+# ── Optional per-camera LAN IPs ─────────────────────────────────────────────
+# UniFi Protect adopts only one ONVIF device per IP address. CAMERA_IPS gives
+# each camera its own IP (and MAC) on a macvlan sub-interface of eth0, so one
+# container can serve every camera. Requires a macvlan/ipvlan Docker network
+# (e.g. Unraid br0) and --cap-add=NET_ADMIN. Format:
+#   CAMERA_IPS=back_yard=192.168.1.41,drainage_cam=192.168.1.42
+# The MAC derivation must match camera_iface_mac() in onvif-bridge/server.py.
+setup_camera_ips() {
+    [ -n "${CAMERA_IPS:-}" ] || return 0
+    PARENT="${CAMERA_IPS_PARENT:-eth0}"
+    CIDR="$(ip -4 -o addr show dev "$PARENT" | awk '{print $4; exit}')"
+    GW="$(ip -4 route show default | awk '{print $3; exit}')"
+    if [ -z "$CIDR" ]; then
+        echo "[netsetup] ERROR: no IPv4 address on $PARENT; CAMERA_IPS ignored" >&2
+        return 0
+    fi
+    PREFIX="${CIDR#*/}"
+    SUBNET="$(ip -4 route show dev "$PARENT" scope link | awk '{print $1; exit}')"
+    # Answer ARP only on the interface that owns the address, so each camera
+    # IP resolves to its own MAC (fails harmlessly if /proc/sys is read-only;
+    # pass the matching --sysctl flags instead).
+    for kv in all/arp_ignore=1 all/arp_announce=2 all/rp_filter=0 default/rp_filter=0; do
+        ( echo "${kv#*=}" > "/proc/sys/net/ipv4/conf/${kv%=*}" ) 2>/dev/null || true
+    done
+    N=0
+    OLDIFS="$IFS"; IFS=','
+    for entry in $CAMERA_IPS; do
+        IFS="$OLDIFS"
+        name="$(echo "${entry%%=*}" | tr -d ' ' | tr 'A-Z' 'a-z')"
+        addr="$(echo "${entry#*=}" | tr -d ' ')"
+        [ -n "$name" ] && [ -n "$addr" ] || continue
+        h="$(printf '%s' "$name" | md5sum | cut -c1-10)"
+        mac="02:$(echo "$h" | sed 's/\(..\)/\1:/g; s/:$//')"
+        ifc="cam$N"; table=$((100 + N)); N=$((N + 1))
+        ip link del "$ifc" 2>/dev/null
+        if ! ip link add link "$PARENT" name "$ifc" address "$mac" type macvlan mode bridge; then
+            echo "[netsetup] ERROR: cannot create $ifc for $name (is NET_ADMIN granted?)" >&2
+            continue
+        fi
+        ip addr add "$addr/$PREFIX" dev "$ifc"
+        ip link set "$ifc" up
+        # Replies from this IP leave via its own interface/MAC.
+        ip route flush table "$table" 2>/dev/null
+        [ -n "$SUBNET" ] && ip route add "$SUBNET" dev "$ifc" table "$table"
+        [ -n "$GW" ] && ip route add default via "$GW" dev "$ifc" table "$table"
+        ip rule del from "$addr" table "$table" 2>/dev/null
+        ip rule add from "$addr" table "$table"
+        echo "[netsetup] $name -> $addr on $ifc ($mac)"
+        IFS=','
+    done
+    IFS="$OLDIFS"
+}
+setup_camera_ips
+
 echo "[entrypoint] starting wyze-bridge engine (port ${BRIDGE_PORT})…"
 /usr/local/bin/wyze-bridge &
 ENGINE_PID=$!
