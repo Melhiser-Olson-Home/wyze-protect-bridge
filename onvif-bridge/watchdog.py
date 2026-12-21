@@ -12,17 +12,6 @@ import urllib.request
 from typing import Any
 
 
-def _producer_bytes(p: dict[str, Any]) -> int:
-    """Bytes a producer has received. Wyze TUTK producers report no
-    bytes_recv, only per-track receiver byte counts, so sum those instead."""
-    total = int(p.get("bytes_recv") or 0)
-    if total:
-        return total
-    return sum(
-        int(r.get("bytes") or 0) for r in p.get("receivers") or [] if isinstance(r, dict)
-    )
-
-
 class StreamWatchdog:
     """Monitors go2rtc streams for stalled WebRTC producers and tracks live health metrics."""
 
@@ -140,7 +129,7 @@ class StreamWatchdog:
                     continue
                 producers = info.get("producers") or []
                 consumers = info.get("consumers") or []
-                bytes_recv = sum(_producer_bytes(p) for p in producers if isinstance(p, dict))
+                bytes_recv = sum(int(p.get("bytes_recv") or 0) for p in producers if isinstance(p, dict))
                 fmt = next(
                     (str(p.get("format_name") or "") for p in producers if isinstance(p, dict) and p.get("format_name")),
                     "",
@@ -156,14 +145,8 @@ class StreamWatchdog:
                     isinstance(c, dict) and "ui.com" in str(c.get("user_agent") or "").lower()
                     for c in consumers
                 )
-                # Camera producers that can freeze with the connection still
-                # open: WebRTC (KVS) and local TUTK (wyze://, e.g. Pan v3, V3).
-                active_camera = any(
-                    isinstance(p, dict)
-                    and any(
-                        k in f"{p.get('format_name') or ''} {p.get('protocol') or ''}".lower()
-                        for k in ("webrtc", "wyze")
-                    )
+                active_webrtc = any(
+                    isinstance(p, dict) and "webrtc" in str(p.get("format_name") or "").lower()
                     for p in producers
                 )
 
@@ -177,7 +160,7 @@ class StreamWatchdog:
                     bitrate_kbps = round(((bytes_recv - prev) * 8.0) / ((ts - prev_ts) * 1000.0), 1)
 
                 stalled = False
-                if consumers and active_camera and (bytes_recv == 0 or bytes_recv == prev):
+                if consumers and active_webrtc and (bytes_recv == 0 or bytes_recv == prev):
                     self._stall_counts[name] = self._stall_counts.get(name, 0) + 1
                     if self._stall_counts[name] >= self.stall_checks:
                         stalled = True

@@ -11,9 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Per-camera LAN IPs (`CAMERA_IPS`):** UniFi Protect adopts only one ONVIF device per IP, so only the first camera on `HOST_IP` could be adopted. With `CAMERA_IPS=name=ip,...` (macvlan network + `NET_ADMIN`), the entrypoint creates a macvlan sub-interface per camera with a deterministic locally administered MAC and policy routing; WS-Discovery replies, ONVIF XAddrs, `GetNetworkInterfaces` and RTSP URIs use each camera's own IP and MAC. The dashboard shows each camera's own address.
 
 ### Fixed
-- **Frozen local (TUTK) streams are recovered:** the stall watchdog only covered WebRTC cameras and read `bytes_recv`, which Wyze TUTK producers (Pan v3, V3, ...) never report, so a TUTK stream that froze with its connection open stayed frozen and dropped off in Protect. It now counts their per-track bytes and resets them too.
-- go2rtc is restarted within seconds if it crashes (the engine started it once and never again, so one crash took every camera offline), and the crash output is saved to `/config/go2rtc-crash.log`.
-- Camera IPs come up after a quick container recreate: interface creation now retries while the old container's interfaces are released.
 - **Unraid template:** mounts `/config` (the path the image's `STATE_JSON`/`GO2RTC_YAML`/`ONVIF_REGISTRY_FILE` point at) instead of `/wyze-config`, drops `GO2RTC_URL`/`WYZE_BRIDGE_URL` (setting `GO2RTC_URL` makes the bundled engine skip its own go2rtc and exit with "external go2rtc unreachable"), adds the required Wyze credential fields, maps `/media/alerts` out of `docker.img`, and adds optional `CAMERA_IPS`.
 
 ## [2.1.0] - 2026-12-14

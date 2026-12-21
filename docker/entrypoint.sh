@@ -58,19 +58,10 @@ setup_camera_ips() {
         mac="02:$(echo "$h" | sed 's/\(..\)/\1:/g; s/:$//')"
         ifc="cam$N"; table=$((100 + N)); N=$((N + 1))
         ip link del "$ifc" 2>/dev/null
-        # On a quick recreate (image update) the old container's macvlan with
-        # the same MAC can linger on the host for a few seconds, and the
-        # kernel refuses a duplicate MAC; retry rather than give up.
-        tries=0
-        until ip link add link "$PARENT" name "$ifc" address "$mac" type macvlan mode bridge 2>/tmp/netsetup.err; do
-            tries=$((tries + 1))
-            if [ "$tries" -ge 30 ]; then
-                echo "[netsetup] ERROR: cannot create $ifc for $name: $(cat /tmp/netsetup.err) (is NET_ADMIN granted?)" >&2
-                continue 2
-            fi
-            [ "$tries" -eq 1 ] && echo "[netsetup] $ifc for $name not ready ($(cat /tmp/netsetup.err)); retrying…"
-            sleep 1
-        done
+        if ! ip link add link "$PARENT" name "$ifc" address "$mac" type macvlan mode bridge; then
+            echo "[netsetup] ERROR: cannot create $ifc for $name (is NET_ADMIN granted?)" >&2
+            continue
+        fi
         ip addr add "$addr/$PREFIX" dev "$ifc"
         ip link set "$ifc" up
         # Replies from this IP leave via its own interface/MAC.
