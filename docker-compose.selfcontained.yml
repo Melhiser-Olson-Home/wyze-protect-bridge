@@ -10,7 +10,7 @@ services:
       context: .
       dockerfile: Dockerfile
     # Or use the published image once available:
-    # image: ghcr.io/dmkjr/wyze-protect-bridge:latest
+    # image: ghcr.io/melhiser-olson-home/wyze-protect-bridge:latest
     container_name: wyze-protect-bridge
     restart: unless-stopped
     network_mode: host          # mDNS/WS-Discovery + go2rtc RTSP need host networking

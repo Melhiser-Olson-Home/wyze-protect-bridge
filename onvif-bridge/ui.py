@@ -735,7 +735,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       const ts = Date.now();
 
       grid.innerHTML = cams.map(c => {
-        const onvifAddr = `${host}:${c.port}`;
+        const onvifAddr = `${c.ip || host}:${c.port}`;
         const safeName = esc(c.name);
         const safeNick = esc(c.nickname);
         const safeModel = esc(c.model);
@@ -903,7 +903,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       document.getElementById('adopt-rows').innerHTML = enabledCams.map(c => {
         const kr = c.keystone || {};
         const aiLabel = kr.ready ? `Ready (${kr.score}/${kr.max_score})` : `Check (${kr.score || 0}/${kr.max_score || 4})`;
-        return `<tr><td>${esc(c.nickname)}</td><td class="mono">${esc(state.data.host_ip)}:${Number(c.port)}</td><td class="mono">${esc(c.rtsp)}</td><td>${esc(aiLabel)}</td><td>${c.ptz ? 'Yes' : '—'}</td></tr>`;
+        return `<tr><td>${esc(c.nickname)}</td><td class="mono">${esc(c.ip || state.data.host_ip)}:${Number(c.port)}</td><td class="mono">${esc(c.rtsp)}</td><td>${esc(aiLabel)}</td><td>${c.ptz ? 'Yes' : '—'}</td></tr>`;
       }).join('');
       applyCols(state.cols);
       applyMode(state.mode);

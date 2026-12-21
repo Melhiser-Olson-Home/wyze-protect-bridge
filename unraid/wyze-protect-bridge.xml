@@ -1,27 +1,44 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>wyze-protect-bridge</Name>
-  <Repository>ghcr.io/dmkjr/wyze-protect-bridge:latest</Repository>
-  <Registry>https://github.com/dmkjr/wyze-protect-bridge/pkgs/container/wyze-protect-bridge</Registry>
-  <Network>host</Network>
+  <Repository>ghcr.io/melhiser-olson-home/wyze-protect-bridge:latest</Repository>
+  <Registry>https://github.com/Melhiser-Olson-Home/wyze-protect-bridge/pkgs/container/wyze-protect-bridge</Registry>
+  <Network>br0</Network>
+  <MyIP>192.168.75.60</MyIP>
   <Privileged>false</Privileged>
-  <Support>https://github.com/dmkjr/wyze-protect-bridge/issues</Support>
-  <Project>https://github.com/dmkjr/wyze-protect-bridge</Project>
-  <Overview>Modern ONVIF + PTZ + WS-Discovery + Motion Event bridge for Wyze and go2rtc cameras into UniFi Protect and Keystone AI. Features AAC audio transcode for Keystone Smart Audio, deterministic MAC-keyed ports, WebRTC stall self-healing, and a Light/Dark Web Dashboard.</Overview>
+  <Support>https://github.com/Melhiser-Olson-Home/wyze-protect-bridge/issues</Support>
+  <Project>https://github.com/Melhiser-Olson-Home/wyze-protect-bridge</Project>
+  <Overview>Self-contained ONVIF + PTZ + WS-Discovery + Motion Event bridge for Wyze cameras into UniFi Protect and Keystone AI. Bundles the wyze-bridge engine and go2rtc. Runs on a macvlan network (br0) and can give each camera its own IP and MAC (CAMERA_IPS) so UniFi Protect, which adopts one ONVIF device per IP, can adopt every camera from a single container.</Overview>
   <Category>HomeAutomation: Security: MediaServer:Video</Category>
-  <WebUI>http://[IP]:8080/</WebUI>
-  <Icon>https://raw.githubusercontent.com/dmkjr/wyze-protect-bridge/main/docs/images/hero-banner.jpg</Icon>
-  <Config Name="Host LAN IP" Target="HOST_IP" Default="192.168.1.50" Mode="" Description="LAN IP address of your Unraid server (advertised in ONVIF &amp; WS-Discovery)." Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="Dashboard Port" Target="DASHBOARD_PORT" Default="8080" Mode="" Description="Port for the Wyze Protect Bridge Web Dashboard." Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="go2rtc RTSP Port" Target="RTSP_PORT" Default="8555" Mode="" Description="RTSP port exposed by wyze-bridge go2rtc (8555 avoids Home Assistant conflicts)." Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="go2rtc API URL" Target="GO2RTC_URL" Default="http://127.0.0.1:1984" Mode="" Description="Local go2rtc API URL." Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="Wyze Bridge URL" Target="WYZE_BRIDGE_URL" Default="http://127.0.0.1:5000" Mode="" Description="Local wyze-bridge WebUI/API URL." Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="ONVIF Base Port" Target="ONVIF_BASE_PORT" Default="8001" Mode="" Description="Starting TCP port for per-camera ONVIF endpoints." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <ExtraParams>--cap-add=NET_ADMIN --sysctl net.ipv4.conf.all.arp_ignore=1 --sysctl net.ipv4.conf.all.arp_announce=2 --sysctl net.ipv4.conf.all.rp_filter=0 --sysctl net.ipv4.conf.default.rp_filter=0</ExtraParams>
+  <Icon>https://raw.githubusercontent.com/Melhiser-Olson-Home/wyze-protect-bridge/main/docs/images/hero-banner.jpg</Icon>
+
+  <!-- Network: HOST_IP must equal the Fixed IP above -->
+  <Config Name="Host LAN IP" Target="HOST_IP" Default="192.168.75.60" Mode="" Description="This container's own IP on br0 (same as the Fixed IP). The dashboard is served here." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Per-Camera IPs" Target="CAMERA_IPS" Default="back_yard=192.168.75.61,drainage_cam=192.168.75.62,furnace_room=192.168.75.63" Mode="" Description="camera_name=IP pairs, comma-separated (e.g. back_yard=192.168.1.61,drainage_cam=192.168.1.62). Each camera gets its own IP and MAC so Protect can adopt it. Use free IPs outside the DHCP pool. Needs the Extra Parameters (NET_ADMIN + sysctls)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Dashboard Port" Target="DASHBOARD_PORT" Default="8080" Mode="" Description="Web dashboard port (0 disables)." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="go2rtc RTSP Port" Target="RTSP_PORT" Default="8555" Mode="" Description="RTSP port for the bundled go2rtc." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="ONVIF Base Port" Target="ONVIF_BASE_PORT" Default="8001" Mode="" Description="First per-camera ONVIF port (8001, 8002, ...)." Type="Variable" Display="always" Required="true" Mask="false"/>
+
+  <!-- Wyze account -->
+  <Config Name="Wyze Email" Target="WYZE_EMAIL" Default="" Mode="" Description="Wyze account email." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Wyze Password" Target="WYZE_PASSWORD" Default="" Mode="" Description="Wyze account password. Optional once /config/wyze-bridge.state.json holds a valid token." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Wyze API Key ID" Target="WYZE_API_ID" Default="" Mode="" Description="Wyze Developer API Key ID (developer-api-console.wyze.com)." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Wyze API Key" Target="WYZE_API_KEY" Default="" Mode="" Description="Wyze Developer API Key." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Wyze TOTP Key" Target="WYZE_TOTP_KEY" Default="" Mode="" Description="Authenticator-app secret, only if the Wyze account uses app-based 2FA." Type="Variable" Display="always" Required="false" Mask="true"/>
+
+  <!-- ONVIF / Protect -->
   <Config Name="ONVIF Username" Target="ONVIF_USER" Default="wyze" Mode="" Description="Username used when adopting cameras in UniFi Protect." Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="ONVIF Password" Target="ONVIF_PASS" Default="wyze1234" Mode="" Description="Password used when adopting cameras in UniFi Protect." Type="Variable" Display="always" Required="false" Mask="true"/>
-  <Config Name="AAC Audio for Protect &amp; Keystone" Target="PROTECT_AUDIO_AAC" Default="true" Mode="" Description="Auto-register H.264-copy + AAC audio streams so UniFi Protect audio and Keystone Smart Audio work." Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="ONVIF Motion &amp; Doorbell Events" Target="ONVIF_EVENTS" Default="true" Mode="" Description="Expose ONVIF PullPoint EventService for native motion/doorbell triggers." Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="Keystone URL (Optional)" Target="KEYSTONE_URL" Default="" Mode="" Description="Optional URL of your Keystone AI instance (e.g. http://192.168.1.55:8000)." Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="Anonymous Telemetry" Target="TELEMETRY" Default="true" Mode="" Description="Send anonymous install &amp; camera counts once per 24h (zero PII; set false to opt out)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="Wyze Config Volume" Target="/wyze-config" Default="/mnt/user/appdata/wyze-protect-bridge" Mode="rw" Description="Shared config directory with wyze-bridge (stores go2rtc.yaml, state.json, onvif-registry.json, ptz-presets.json)." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="ONVIF Password" Target="ONVIF_PASS" Default="" Mode="" Description="Password used when adopting cameras in UniFi Protect (set your own; upstream default is wyze1234)." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="ONVIF Camera Allowlist" Target="ONVIF_INCLUDE_CAMERAS" Default="" Mode="" Description="Comma-separated camera names to expose to Protect. Empty = all." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Require ONVIF Auth" Target="ONVIF_AUTH_REQUIRED" Default="false" Mode="" Description="Enforce the ONVIF username/password." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="AAC Audio for Protect &amp; Keystone" Target="PROTECT_AUDIO_AAC" Default="true" Mode="" Description="H.264-copy + AAC audio streams so Protect audio and Keystone Smart Audio work." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="ONVIF Motion &amp; Doorbell Events" Target="ONVIF_EVENTS" Default="true" Mode="" Description="Expose ONVIF PullPoint EventService for motion/doorbell triggers." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Keystone URL (Optional)" Target="KEYSTONE_URL" Default="" Mode="" Description="Optional Keystone AI URL, e.g. http://192.168.1.55:8000." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Anonymous Telemetry" Target="TELEMETRY" Default="true" Mode="" Description="Anonymous install and camera counts once per 24h. Set false to opt out." Type="Variable" Display="always" Required="false" Mask="false"/>
+
+  <!-- Storage -->
+  <Config Name="Config Volume" Target="/config" Default="/mnt/user/appdata/wyze-protect-bridge" Mode="rw" Description="Engine + ONVIF state (token, go2rtc.yaml, onvif-registry.json, PTZ presets)." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Alerts" Target="/media/alerts" Default="/mnt/user/appdata/wyze-protect-bridge/alerts" Mode="rw" Description="Motion alert images/clips (kept 7 days). Mapped out so they don't fill docker.img." Type="Path" Display="always" Required="true" Mask="false"/>
 </Container>

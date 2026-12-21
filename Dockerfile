@@ -59,7 +59,7 @@ RUN CGO_ENABLED=0 GOOS=linux \
 FROM alpine:3.21
 
 # ffmpeg: go2rtc JPEG snapshots (/api/frame.jpeg) + gwell-proxy RTSP push.
-RUN apk add --no-cache ca-certificates tzdata ffmpeg python3 && \
+RUN apk add --no-cache ca-certificates tzdata ffmpeg python3 iproute2 && \
     mkdir -p /config /media/snapshots /media/recordings /app
 
 COPY --from=engine-build  /wyze-bridge  /usr/local/bin/wyze-bridge
