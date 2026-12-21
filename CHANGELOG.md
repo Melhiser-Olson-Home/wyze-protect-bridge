@@ -5,6 +5,14 @@ All notable changes to **Wyze Protect Bridge** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Per-camera LAN IPs (`CAMERA_IPS`):** UniFi Protect adopts only one ONVIF device per IP, so only the first camera on `HOST_IP` could be adopted. With `CAMERA_IPS=name=ip,...` (macvlan network + `NET_ADMIN`), the entrypoint creates a macvlan sub-interface per camera with a deterministic locally administered MAC and policy routing; WS-Discovery replies, ONVIF XAddrs, `GetNetworkInterfaces` and RTSP URIs use each camera's own IP and MAC. The dashboard shows each camera's own address.
+
+### Fixed
+- **Unraid template:** mounts `/config` (the path the image's `STATE_JSON`/`GO2RTC_YAML`/`ONVIF_REGISTRY_FILE` point at) instead of `/wyze-config`, drops `GO2RTC_URL`/`WYZE_BRIDGE_URL` (setting `GO2RTC_URL` makes the bundled engine skip its own go2rtc and exit with "external go2rtc unreachable"), adds the required Wyze credential fields, maps `/media/alerts` out of `docker.img`, and adds optional `CAMERA_IPS`.
+
 ## [2.1.0] - 2026-12-14
 
 ### Added

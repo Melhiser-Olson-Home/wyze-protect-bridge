@@ -63,6 +63,8 @@ See the full walkthrough in [docs/unifi-protect-keystone.md](docs/unifi-protect-
 1. In **UniFi Protect → Settings → System → Advanced**, enable **Discover Third-Party Cameras**.
 2. Open **UniFi Protect → UniFi Devices**: your Wyze cameras will auto-appear via WS-Discovery (or click the **`?`** icon → **Try Advanced Adoption** and enter `<HOST_IP>:8001`, `<HOST_IP>:8002`, etc.).
 
+> **Adopting more than one camera:** UniFi Protect adopts only one ONVIF device per IP address, so with every camera on `HOST_IP` only the first one can be adopted. Run the container on a macvlan network (e.g. Unraid `br0`) with `--cap-add=NET_ADMIN` and set `CAMERA_IPS` to give each camera its own IP and MAC — see [Per-camera IPs](#per-camera-ips).
+
 ## Adding Local AI Functionality with Keystone
 
 By default, third-party ONVIF cameras in UniFi Protect record continuously but do not get UniFi's AI smart detections unless paired with Ubiquiti's paid AI Port ($199) and AI Key ($799).
@@ -119,6 +121,22 @@ Full step-by-step instructions are in [docs/unifi-protect-keystone.md](docs/unif
 | `KEYSTONE_URL` | *(empty)* | Optional URL of your Keystone instance (e.g. `http://192.168.1.55:8000`) to display live Keystone reachability in the Dashboard |
 | `EXTERNAL_CAMERAS` | *(empty)* | Optional JSON array of non-Wyze RTSP/`go2rtc` cameras (Reolink, Ring, Amcrest, ESP32-CAM) to expose through the same ONVIF + WS-Discovery bridge |
 | `TELEMETRY` | `true` | Set `false` to opt out of anonymous install & camera-count telemetry |
+| `CAMERA_IPS` | *(empty)* | Optional `name=ip` pairs (e.g. `back_yard=192.168.1.61,drainage_cam=192.168.1.62`). Each camera is advertised on its own IP + MAC via a macvlan sub-interface so Protect can adopt every camera. See [Per-camera IPs](#per-camera-ips) |
+| `CAMERA_IPS_PARENT` | `eth0` | Container interface the per-camera sub-interfaces are created on |
+
+### Per-camera IPs
+
+Protect treats each IP address as one device. To serve several cameras from **one** container:
+
+1. Attach the container to a macvlan network (Unraid: **Network Type → Custom: br0**, with a Fixed IP) and set `HOST_IP` to that IP.
+2. Add these extra parameters (Unraid: **Advanced View → Extra Parameters**):
+   ```
+   --cap-add=NET_ADMIN --sysctl net.ipv4.conf.all.arp_ignore=1 --sysctl net.ipv4.conf.all.arp_announce=2 --sysctl net.ipv4.conf.all.rp_filter=0 --sysctl net.ipv4.conf.default.rp_filter=0
+   ```
+   `NET_ADMIN` only affects the container's own network namespace. The sysctls make each camera IP answer ARP with its own MAC and accept traffic on its own interface.
+3. Set `CAMERA_IPS=back_yard=192.168.1.61,drainage_cam=192.168.1.62` using free addresses outside your DHCP pool.
+
+At startup the entrypoint creates one macvlan sub-interface per camera (`cam0`, `cam1`, …) with a stable locally administered MAC derived from the camera name, plus a policy route so replies leave from that camera's interface. Each camera's WS-Discovery reply, ONVIF endpoints and RTSP URI then use its own IP. Cameras not listed keep using `HOST_IP`. The logs show one `[netsetup] <camera> -> <ip> on camN (<mac>)` line per camera.
 
 ## Platform Installers (Home Assistant OS & Unraid)
 
