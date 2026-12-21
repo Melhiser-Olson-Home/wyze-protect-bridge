@@ -212,6 +212,35 @@ class TestPtzAndWatchdog(unittest.TestCase):
         self.assertTrue(metrics["stalled"])
         self.assertTrue(metrics["protect_connected"])
 
+    def test_watchdog_resets_frozen_tutk_stream(self):
+        from watchdog import StreamWatchdog
+
+        wd = StreamWatchdog("http://127.0.0.1:1984", stall_checks=2)
+
+        def payload(video_bytes):
+            return {
+                "pan_cam": {
+                    "producers": [
+                        {
+                            "format_name": "wyze",
+                            "protocol": "wyze/dtls",
+                            "url": "wyze://192.168.1.50?uid=X&model=HL_PAN3&dtls=true",
+                            "receivers": [{"bytes": video_bytes}, {"bytes": 1000}],
+                        }
+                    ],
+                    "consumers": [{"format_name": "nut", "protocol": "pipe"}],
+                }
+            }
+
+        # Flowing: bytes grow, never reset.
+        self.assertEqual(wd.inspect_streams_payload(payload(5000), now=100.0), [])
+        self.assertEqual(wd.inspect_streams_payload(payload(9000), now=130.0), [])
+        self.assertEqual(wd.get_metrics("pan_cam")["state"], "streaming")
+        # Frozen with the connection still open: reset after two checks.
+        self.assertEqual(wd.inspect_streams_payload(payload(9000), now=160.0), [])
+        self.assertEqual(wd.inspect_streams_payload(payload(9000), now=190.0), ["pan_cam"])
+        self.assertTrue(wd.get_metrics("pan_cam")["stalled"])
+
     def test_watchdog_registers_aac_protect_and_sub_streams(self):
         from watchdog import StreamWatchdog
 
