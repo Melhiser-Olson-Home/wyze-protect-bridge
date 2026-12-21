@@ -9,7 +9,7 @@ is required.
 | Component | Source | Pin | License |
 |---|---|---|---|
 | wyze-bridge (Go engine) | `IDisposable/docker-wyze-bridge` | commit `37c7a60e333d848867663087740415be71e736c0` (release `4.6.0-edge.20261102`, the exact revision running in production on acorn) | AGPL-3.0 |
-| go2rtc | `AlexxIT/go2rtc` | release `v1.9.14` (official prebuilt binary) | MIT |
+| go2rtc | `IDisposable/go2rtc` (fork of `AlexxIT/go2rtc`) | commit `fb3517067941dae3e74fd3c2976862138f8524c5` (`edge` branch, built from source) | MIT |
 | gwell-proxy (GW_GC1/GW_GC2 sidecar) | `IDisposable/docker-wyze-bridge` (same repo/commit) | built from the same pinned source | AGPL-3.0 |
 
 `IDisposable/docker-wyze-bridge` is itself a fork of
@@ -25,14 +25,16 @@ is required.
 - Commit `37c7a60e…` is the exact revision of the `:edge` image that has
   served all 12 production cameras since 2026-11-02 (verified via
   `org.opencontainers.image.revision` label on acorn, 2026-12-14).
-- go2rtc v1.9.14 is the version the pinned engine's own Dockerfile fetches;
-  it provides native `wyze://` producers, RTSP (`:8555`-style), WebRTC and
-  JPEG snapshot endpoints.
+- go2rtc is built from the `IDisposable/go2rtc` fork, the same fork and
+  commit the engine's own image builds. Besides native `wyze://` producers,
+  RTSP, WebRTC and JPEG snapshots it adds the `/api/wyze/*` device-control
+  endpoints (pan/tilt, presets, night vision). Stock go2rtc lacks them, so
+  PTZ on Pan cameras cannot work with an official go2rtc release.
 
 ## Updating the pin
 
 1. Review upstream changes: `https://github.com/IDisposable/docker-wyze-bridge/compare/37c7a60e333d848867663087740415be71e736c0...<new-ref>`
-2. Update `ENGINE_REF` (and optionally `GO2RTC_VERSION`) in the root `Dockerfile`.
+2. Update `ENGINE_REF` (and optionally `GO2RTC_REF`) in the root `Dockerfile`.
 3. Rebuild, run the side-by-side verification (see `docs/SELF-CONTAINED.md`),
    then bump the pin record here with the new revision and date.
 

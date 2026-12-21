@@ -168,6 +168,7 @@ class TestPtzAndWatchdog(unittest.TestCase):
                 state_json=f"{td}/state.json",
                 presets_json=f"{td}/presets.json",
                 min_interval=5.0,
+                go2rtc_url="http://127.0.0.1:9",  # nothing listens: local path fails
             )
             with patch.object(server, "PTZ_CTRL", ctrl):
                 opts = server.build_soap_response(SAMPLE_CAM, "GetConfigurationOptions")
@@ -226,6 +227,163 @@ class TestPtzAndWatchdog(unittest.TestCase):
                 ("dayroom_cam_sub", "ffmpeg:dayroom_cam#video=h264#width=640#audio=aac"),
             ],
         )
+
+
+class FakeGo2rtcControl:
+    """Minimal stand-in for the go2rtc fork's /api/wyze/* control endpoints."""
+
+    def __init__(self, vertical=90, horizontal=180):
+        import http.server
+        import json
+        import threading
+
+        self.calls = []
+        self.position = {"vertical": vertical, "horizontal": horizontal}
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _reply(self, code, payload):
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                fake.calls.append(("GET", self.path, None))
+                if self.path.startswith("/api/wyze/ptz_state"):
+                    self._reply(200, fake.position)
+                else:
+                    self._reply(404, {})
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}")
+                fake.calls.append(("POST", self.path, body))
+                if self.path.startswith("/api/wyze/ptz_position"):
+                    fake.position = {"vertical": body["vertical"], "horizontal": body["horizontal"]}
+                self._reply(200, {"status": "ok"})
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def posts(self, command):
+        return [c[2] for c in self.calls if c[0] == "POST" and c[1].startswith(f"/api/wyze/{command}?")]
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class TestLocalPtzControl(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+
+        from ptz import PtzController
+
+        self.td = tempfile.TemporaryDirectory()
+        self.fake = FakeGo2rtcControl()
+        self.ctrl = PtzController(
+            state_json=f"{self.td.name}/state.json",
+            presets_json=f"{self.td.name}/presets.json",
+            min_interval=0.0,
+            go2rtc_url=self.fake.url,
+        )
+
+    def tearDown(self):
+        self.fake.close()
+        self.td.cleanup()
+
+    def test_dashboard_step_reads_position_then_goes_to_target(self):
+        with patch.object(self.ctrl, "_dispatch_wyze_cloud") as cloud:
+            res = self.ctrl.move("dayroom_cam", "AA11BB22CC33", "HL_PAN3", pan=-0.5, force=True)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["path"], "local")
+        cloud.assert_not_called()
+        # Pan left grows horizontal by the step size; vertical unchanged.
+        self.assertEqual(self.fake.posts("ptz_position"), [{"vertical": 90, "horizontal": 195}])
+        self.assertTrue(any("src=dayroom_cam" in c[1] and "wake=control" in c[1] for c in self.fake.calls))
+
+    def test_continuous_move_then_stop(self):
+        self.ctrl.move("dayroom_cam", "AA11BB22CC33", "HL_PAN3", pan=0.5, mode="continuous", timeout=30)
+        self.ctrl.stop("dayroom_cam")
+        self.assertEqual(
+            self.fake.posts("rotate_action"),
+            [{"direction": 2, "speed": 4}, {"direction": 0, "speed": 5}],
+        )
+
+    def test_continuous_move_stops_itself_after_timeout(self):
+        import time
+
+        self.ctrl.move("dayroom_cam", "AA11BB22CC33", "HL_PAN3", tilt=-1.0, mode="continuous", timeout=0.1)
+        deadline = time.time() + 3
+        while len(self.fake.posts("rotate_action")) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual([b["direction"] for b in self.fake.posts("rotate_action")], [4, 0])
+
+    def test_home_absolute_and_presets_use_motor_positions(self):
+        self.ctrl.move("dayroom_cam", "AA11BB22CC33", "HL_PAN3", home=True)
+        self.assertEqual(len(self.fake.posts("reset_rotation")), 1)
+
+        self.ctrl.move("dayroom_cam", "AA11BB22CC33", "HL_PAN3", pan=1.0, tilt=1.0, mode="absolute")
+        self.assertEqual(self.fake.posts("ptz_position")[-1], {"vertical": 0, "horizontal": 0})
+
+        self.fake.position = {"vertical": 120, "horizontal": 300}
+        tok = self.ctrl.set_preset("dayroom_cam", name="Doorway")
+        self.fake.position = {"vertical": 10, "horizontal": 10}
+        self.ctrl.move("dayroom_cam", "AA11BB22CC33", "HL_PAN3", preset_token=tok)
+        self.assertEqual(self.fake.posts("ptz_position")[-1], {"vertical": 120, "horizontal": 300})
+
+    def test_onvif_stop_reaches_the_camera(self):
+        import time
+
+        with patch.object(server, "PTZ_CTRL", self.ctrl):
+            server.build_soap_response(SAMPLE_CAM, "Stop")
+        deadline = time.time() + 3
+        while not self.fake.posts("rotate_action") and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.fake.posts("rotate_action"), [{"direction": 0, "speed": 5}])
+
+    def test_position_mapping_and_duration_parsing(self):
+        from ptz import motor_to_onvif, onvif_to_motor, parse_onvif_duration
+
+        self.assertEqual(onvif_to_motor(0.0, 0.0), (90, 180))
+        self.assertEqual(onvif_to_motor(-1.0, -1.0), (180, 359))
+        x, y = motor_to_onvif(90, 0)
+        self.assertAlmostEqual(x, 1.0)
+        self.assertAlmostEqual(y, 0.0)
+        self.assertEqual(parse_onvif_duration("PT5S", 9.0), 5.0)
+        self.assertEqual(parse_onvif_duration("PT0.5S", 9.0), 0.5)
+        self.assertEqual(parse_onvif_duration("PT1M", 9.0), 60.0)
+        self.assertEqual(parse_onvif_duration("", 9.0), 9.0)
+        self.assertEqual(parse_onvif_duration("garbage", 9.0), 9.0)
+
+    def test_cloud_fallback_reports_failed_run_action_result(self):
+        import io
+        import json
+
+        state = {"auth": {"access_token": "test-token"}}
+        with open(f"{self.td.name}/state.json", "w", encoding="utf-8") as f:
+            json.dump(state, f)
+
+        class Resp(io.BytesIO):
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        body = json.dumps({"code": "1", "msg": "SUCCESS", "data": {"result": 3}}).encode()
+        with patch("ptz.urllib.request.urlopen", return_value=Resp(body)):
+            res = self.ctrl._dispatch_wyze_cloud("AA11BB22CC33", "HL_PAN3", 0.5, 0.0)
+        self.assertFalse(res["ok"])
 
 
 class TestCameraRegistry(unittest.TestCase):

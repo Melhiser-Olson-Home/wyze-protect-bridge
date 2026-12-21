@@ -23,7 +23,7 @@ from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
 from events import EventManager
-from ptz import PtzController
+from ptz import PTZ_CONTINUOUS_TIMEOUT, PtzController, parse_onvif_duration
 from registry import CameraRegistry
 from ui import DASHBOARD_HTML
 from wake import WAKE_MODELS, wake_wyze_camera
@@ -102,7 +102,7 @@ CAMERA_ALLOWLIST = {
     if c.strip()
 }
 
-PTZ_CTRL = PtzController(state_json=STATE_JSON)
+PTZ_CTRL = PtzController(state_json=STATE_JSON, go2rtc_url=GO2RTC_URL)
 WATCHDOG = StreamWatchdog(
     go2rtc_url=GO2RTC_URL,
     rtsp_port=RTSP_PORT,
@@ -725,14 +725,26 @@ def build_soap_response(
         )
     if action in ("ContinuousMove", "RelativeMove", "AbsoluteMove") and ptz:
         pan, tilt = 0.0, 0.0
+        timeout = PTZ_CONTINUOUS_TIMEOUT
         if root is not None:
             pt = root.find(f".//{{{TT_NS}}}PanTilt")
             if pt is not None:
-                pan = float(pt.attrib.get("x", "0"))
-                tilt = float(pt.attrib.get("y", "0"))
+                try:
+                    pan = float(pt.attrib.get("x", "0"))
+                    tilt = float(pt.attrib.get("y", "0"))
+                except ValueError:
+                    pan, tilt = 0.0, 0.0
+            timeout = parse_onvif_duration(
+                root.findtext(".//{http://www.onvif.org/ver20/ptz/wsdl}Timeout") or "",
+                PTZ_CONTINUOUS_TIMEOUT,
+            )
+        mode = {"ContinuousMove": "continuous", "RelativeMove": "relative", "AbsoluteMove": "absolute"}[action]
         threading.Thread(
             target=PTZ_CTRL.move,
-            kwargs={"cam_name": name, "mac": cam["mac"], "model": cam["model"], "pan": pan, "tilt": tilt},
+            kwargs={
+                "cam_name": name, "mac": cam["mac"], "model": cam["model"],
+                "pan": pan, "tilt": tilt, "mode": mode, "timeout": timeout,
+            },
             daemon=True,
         ).start()
         return f"<tptz:{action}Response/>"
@@ -744,6 +756,7 @@ def build_soap_response(
         ).start()
         return "<tptz:GotoHomePositionResponse/>"
     if action == "Stop" and ptz:
+        threading.Thread(target=PTZ_CTRL.stop, args=(name,), daemon=True).start()
         return "<tptz:StopResponse/>"
     if action == "GetPresets" and ptz:
         items = "".join(

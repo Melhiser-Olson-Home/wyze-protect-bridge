@@ -6,38 +6,39 @@
 # required:
 #   1. wyze-bridge Go streaming engine (pinned, AGPL-3.0) — Wyze API auth,
 #      camera discovery, TUTK P2P + WebRTC/KVS stream orchestration, WebUI.
-#   2. go2rtc v1.9.14 (MIT) — stream multiplexer: RTSP out, WebRTC out,
-#      JPEG snapshots, native wyze:// producers.
+#   2. go2rtc (MIT), built from the IDisposable/go2rtc fork — stream
+#      multiplexer: RTSP out, WebRTC out, JPEG snapshots, native wyze://
+#      producers, plus /api/wyze/* device control (PTZ).
 #   3. gwell-proxy (same pinned source) — GW_GC1/GW_GC2 LAN sidecar.
 #   4. onvif-bridge (this repo) — Python ONVIF/WS-Discovery/PTZ/dashboard
 #      layer for UniFi Protect & Keystone.
 #
 # Engine pin is explicit and reviewed — see engine/UPSTREAM.md. Never float it.
 
-ARG GO2RTC_VERSION=1.9.14
+ARG GO2RTC_REPO=https://github.com/IDisposable/go2rtc.git
+ARG GO2RTC_REF=fb3517067941dae3e74fd3c2976862138f8524c5
 ARG ENGINE_REF=37c7a60e333d848867663087740415be71e736c0
 ARG ENGINE_REPO=https://github.com/IDisposable/docker-wyze-bridge.git
 
-# ── Stage 1: fetch go2rtc prebuilt binary + video-rtc.js ────────────────────
-FROM alpine:3.21 AS go2rtc-fetch
-ARG GO2RTC_VERSION
+# ── Stage 1: build go2rtc from the IDisposable/go2rtc fork ──────────────────
+# The fork adds the /api/wyze/* device-control endpoints (pan/tilt, presets,
+# night vision, ...) that stock go2rtc lacks; PTZ on Pan cameras needs them.
+# Same fork and commit the engine's own image builds. Cross-compiled on the
+# build platform so multi-arch builds don't run Go under emulation.
+FROM --platform=$BUILDPLATFORM golang:1.26.4-alpine AS go2rtc-fetch
+RUN apk add --no-cache git ca-certificates
+ARG GO2RTC_REPO
+ARG GO2RTC_REF
 ARG TARGETARCH
-RUN apk add --no-cache curl ca-certificates && \
-    ARCH="${TARGETARCH}"; \
-    if [ -z "$ARCH" ]; then \
-      case "$(uname -m)" in \
-        x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; \
-        armv7l|armv6l) ARCH=arm ;; *) ARCH="$(uname -m)" ;; \
-      esac; \
-    fi; \
-    if [ "$ARCH" = "arm" ]; then ARCH="arm"; fi; \
-    curl -fsSL \
-      "https://github.com/AlexxIT/go2rtc/releases/download/v${GO2RTC_VERSION}/go2rtc_linux_${ARCH}" \
-      -o /go2rtc && \
-    chmod +x /go2rtc && \
-    curl -fsSL \
-      "https://github.com/AlexxIT/go2rtc/raw/v${GO2RTC_VERSION}/www/video-rtc.js" \
-      -o /video-rtc.js
+WORKDIR /src
+RUN git init -q . && git remote add origin "$GO2RTC_REPO" && \
+    git fetch -q --depth 1 origin "$GO2RTC_REF" && git checkout -q FETCH_HEAD
+RUN set -eu; \
+    ARCH="${TARGETARCH:-$(go env GOARCH)}"; \
+    if [ "$ARCH" = "arm" ]; then export GOARM=7; fi; \
+    CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -ldflags="-s -w" -o /go2rtc . && \
+    cp www/video-rtc.js /video-rtc.js
 
 # ── Stage 2: build the pinned Go engine ─────────────────────────────────────
 FROM golang:1.26.4-alpine AS engine-build

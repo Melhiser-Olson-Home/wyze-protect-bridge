@@ -17,8 +17,8 @@ AGPL-3.0 (see LICENSE).
 
 ## go2rtc
 
-- Source: https://github.com/AlexxIT/go2rtc
-- Version: v1.9.14 (official prebuilt binary, `go2rtc_linux_<arch>`)
+- Source: https://github.com/IDisposable/go2rtc (fork of https://github.com/AlexxIT/go2rtc)
+- Version: commit fb3517067941dae3e74fd3c2976862138f8524c5, built from source
 - License: **MIT**
 - Role: stream multiplexer — RTSP output, WebRTC output, JPEG snapshots,
   native `wyze://` producers. Spawned and managed by the wyze-bridge engine.
